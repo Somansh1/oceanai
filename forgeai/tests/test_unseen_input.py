@@ -192,3 +192,23 @@ def test_refusal_text_is_written_by_code(tmp_path):
     assert resp.refused and "joke" not in resp.answer and resp.citations == []
     assert "don't have grounded information about that" in resp.answer
     idx.close()
+
+
+def test_guard_second_chance_needs_a_real_quote_on_topic():
+    from forge.core import Chunk, Provenance
+    from forge.intake.groundability import _quoted_evidence
+
+    class Fixed(Harness):
+        def __init__(self, question, sentence):
+            self.reply = {"question": question, "sentence": sentence}
+
+        def ask_json(self, schema, prompt, **kw):
+            return schema(**self.reply)
+    chunks = [Chunk(id="d01#c000", text="Hot work needs a permit. The permit lasts\n4 hours.",
+                    kind="paragraph", provenance=Provenance(doc_id="d01", source_path="a", loader="md"))]
+    topic = "Duration of hot work permits"
+    ask = "How long does a hot work permit last?"
+    assert _quoted_evidence(Fixed(ask, "The permit lasts 4 hours."), topic, chunks)[0] == "d01#c000"
+    assert _quoted_evidence(Fixed(ask, "The permit lasts 6 hours."), topic, chunks) is None  # invented
+    assert _quoted_evidence(Fixed(ask, ""), topic, chunks) is None
+    assert _quoted_evidence(Fixed(ask, "The permit lasts 4 hours."), "Dress code", chunks) is None  # drifted

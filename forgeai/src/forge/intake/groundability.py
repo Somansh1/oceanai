@@ -11,6 +11,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from ..core import Chunk
 from ..llm import Harness, StructuredGenError
 from ..retrieve import HybridIndex
 from ..spec import GroundabilityMap, RequirementsDoc, TopicCoverage
@@ -82,7 +83,7 @@ def _tool_backed(topic: str, attached: list[str]) -> str | None:
 
 # words a topic label adds that no document would ever contain as evidence
 _FILLER = {"information", "details", "including", "related", "regarding", "general",
-           "specific", "questions", "data", "csv", "pdf", "docx", "xlsx"}
+           "specific", "questions", "process", "data", "csv", "pdf", "docx", "xlsx"}
 
 
 def _topic_terms(topic: str) -> list[str]:
@@ -142,6 +143,38 @@ def _ask_verdict(harness: Harness, prompt: str, stage: str, sha: str) -> Evidenc
         return EvidenceVerdict(evidence_found=False, reasoning="model output unusable")
 
 
+class _Quote(BaseModel):
+    question: str = ""
+    sentence: str = ""
+
+
+def _quoted_evidence(harness: Harness, topic: str, chunks: list[Chunk]) -> tuple[str, str] | None:
+    """Second chance for a topic the model rejected. "Duration of permits" was refused
+    although the text says "The permit lasts 4 hours": no word of the label matches.
+    The model names the question and copies the answering sentence; code accepts it only
+    if the sentence is really in a chunk and the question did not drift off the topic."""
+    def norm(t: str) -> str:
+        return " ".join(t.lower().split())
+
+    try:
+        got = harness.ask_json(
+            _Quote,
+            "Documents:\n" + "\n\n".join(c.text[:2500] for c in chunks) + f"\n\nTopic: {topic}\n\n"
+            'Return JSON. "question": the question a user would most likely ask about this exact '
+            'topic. "sentence": the one sentence copied word for word from the documents that '
+            "answers that question, or an empty string if no sentence answers it.",
+            stage="groundability_quote", temperature=0.0)
+    except StructuredGenError:
+        return None
+    stems = [t[:4] for t in _topic_terms(topic)]  # ponytail: prefix stemming, swap in a stemmer if topics stop being English
+    in_question = sum(st in got.question.lower() for st in stems)
+    if not stems or in_question < 0.6 * len(stems) or not any(st in got.sentence.lower() for st in stems):
+        return None
+    quote = norm(got.sentence).rstrip(".")
+    cid = next((c.id for c in chunks if len(quote) > 15 and quote in norm(c.text)), None)
+    return (cid, got.sentence) if cid else None
+
+
 def _probe_topic(harness: Harness, index: HybridIndex, topic: str,
                  can_compute: bool = False) -> TopicCoverage:
     qvec = _embed_query(harness, index, topic)
@@ -197,6 +230,13 @@ def _probe_topic(harness: Harness, index: HybridIndex, topic: str,
             f"DETERMINISTIC OVERRIDE: model refused twice; {'inputs for the calculator' if computed and not heading_match else 'section heading + head terms'} "
             f"for '{topic}' verified in {corroborated_id}. Marked supported against the "
             "model's judgment — disagreement logged for the report.")
+
+    if not verdict.evidence_found:
+        found = _quoted_evidence(harness, topic, [c for cid, _ in hits if (c := index.get_chunk(cid))])
+        if found:
+            verdict.evidence_found, verdict.reasoning = True, ""
+            valid_ids = [found[0]]
+            notes = [f'supported by a sentence copied from {found[0]}: "{found[1][:160]}"']
 
     density = len(valid_ids) / max(1, len(hits)) if hits else 0.0
     # support gates on VERIFIED evidence, never on retrieval fractions —
