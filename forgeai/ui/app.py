@@ -40,13 +40,13 @@ FAILURES = {
     "judge_unstable": "Judge disagreed with itself", "unexplained": "Unexplained",
 }
 ACTIVITY = {
-    "ingesting": "Reading documents", "embedding chunks": "Indexing documents",
+    "ingesting documents": "Reading documents", "embedding chunks": "Indexing documents",
     "interviewing the brief": "Looking for gaps in the brief",
     "synthesizing requirements": "Listing topics to answer and refuse",
     "selecting tools": "Choosing tools", "probing groundability": "Checking topics against the documents",
     "generating prompt candidates": "Drafting prompts",
     "compiling eval set from documents": "Writing questions, traps and reworded pairs",
-    "optimizing": "Testing the prompts",
+    "assembling definition": "Writing the agent", "optimizing": "Testing the prompts",
 }
 
 
