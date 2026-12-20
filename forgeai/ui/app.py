@@ -1,7 +1,4 @@
-"""ForgeAI UI — Production Control Dashboard.
-
-High-performance interface for autonomous agent generation, interactive
-execution, and empirical quality verification.
+"""ForgeAI web UI: build an agent, talk to it, inspect its evidence.
 
 Run with:
     streamlit run ui/app.py
@@ -10,975 +7,581 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+import threading
+import time
+from html import escape
 from pathlib import Path
+from types import SimpleNamespace
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from forge.ingest import SUPPORTED
 from forge.llm import Harness, OllamaBackend
 from forge.retrieve import HybridIndex
 from forge.runner import ForgeAgent
 from forge.spec import AgentDefinition, RequirementsDoc
 
-st.set_page_config(
-    page_title="ForgeAI",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
-st.markdown(
-    """
-<style>
-  :root {
-    --bg-base: #060911;
-    --bg-surface: rgba(15, 23, 42, 0.75);
-    --bg-card: rgba(22, 32, 50, 0.70);
-    --bg-card-hover: rgba(30, 41, 59, 0.85);
-    --border-hairline: rgba(255, 255, 255, 0.08);
-    --border-highlight: rgba(255, 255, 255, 0.14);
-    --border-focus: #0284c7;
-    --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-    --accent: #0284c7;
-    --accent-hover: #0369a1;
-    --accent-glass: rgba(2, 132, 199, 0.14);
-    --accent-border: rgba(2, 132, 199, 0.35);
-    --success: #10b981;
-    --success-glass: rgba(16, 185, 129, 0.14);
-    --success-border: rgba(16, 185, 129, 0.35);
-    --danger: #ef4444;
-    --danger-glass: rgba(239, 68, 68, 0.14);
-    --danger-border: rgba(239, 68, 68, 0.35);
-    --radius-outer: 12px;
-    --radius-inner: 8px;
-    --radius-pill: 9999px;
-  }
-
-  .stApp {
-    background-color: var(--bg-base);
-    color: var(--text-primary);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-
-  .brand-header {
-    border-bottom: 1px solid var(--border-hairline);
-    padding: 16px 0 20px 0;
-    margin-bottom: 24px;
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-  }
-  .brand-title {
-    font-size: 26px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    color: var(--text-primary);
-    margin: 0;
-  }
-  .brand-subtitle {
-    font-size: 13px;
-    color: var(--text-secondary);
-    margin-top: 4px;
-    letter-spacing: -0.01em;
-  }
-  .brand-badge {
-    display: inline-block;
-    padding: 4px 12px;
-    border-radius: var(--radius-pill);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    background: var(--accent-glass);
-    color: #38bdf8;
-    border: 1px solid var(--accent-border);
-  }
-
-  .kpi-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border-hairline);
-    border-top: 1px solid var(--border-highlight);
-    border-radius: var(--radius-outer);
-    padding: 16px 18px;
-    margin-bottom: 12px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.2);
-  }
-  .kpi-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-muted);
-    margin-bottom: 4px;
-  }
-  .kpi-value {
-    font-size: 26px;
-    font-weight: 700;
-    color: var(--text-primary);
-    letter-spacing: -0.02em;
-  }
-  .kpi-caption {
-    font-size: 12px;
-    color: var(--text-secondary);
-    margin-top: 4px;
-  }
-
-  .citation-pill {
-    display: inline-block;
-    background: var(--accent-glass);
-    border: 1px solid var(--accent-border);
-    color: #38bdf8;
-    padding: 2px 8px;
-    border-radius: var(--radius-inner);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12px;
-    margin: 2px 4px 2px 0;
-  }
-  .refusal-badge {
-    display: inline-block;
-    background: var(--danger-glass);
-    border: 1px solid var(--danger-border);
-    color: #f87171;
-    padding: 2px 10px;
-    border-radius: var(--radius-pill);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    margin-bottom: 8px;
-  }
-  .grounded-badge {
-    display: inline-block;
-    background: var(--success-glass);
-    border: 1px solid var(--success-border);
-    color: #34d399;
-    padding: 2px 10px;
-    border-radius: var(--radius-pill);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    margin-bottom: 8px;
-  }
-
-  .stTabs [data-baseweb="tab-list"] {
-    gap: 4px;
-    background: rgba(15, 23, 42, 0.5);
-    padding: 4px;
-    border-radius: var(--radius-outer);
-    border: 1px solid var(--border-hairline);
-  }
-  .stTabs [data-baseweb="tab"] {
-    height: 36px;
-    background-color: transparent;
-    border-radius: var(--radius-inner);
-    color: var(--text-secondary);
-    font-weight: 500;
-    font-size: 13px;
-    padding: 0 16px;
-    border: none;
-    transition: all 0.2s ease;
-  }
-  .stTabs [aria-selected="true"] {
-    background-color: var(--bg-card-hover);
-    color: var(--text-primary);
-    border-top: 1px solid var(--border-highlight);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-    font-weight: 600;
-  }
-</style>
-""",
-    unsafe_allow_html=True,
-)
+SCRATCH = ROOT / "runs" / "scratch"  # gitignored, so demo builds never reach a commit
+PRESETS = {"My own": None, "HR policy": "hr", "Port operations": "portops", "Library": "library"}
+KINDS = {
+    "answerable": "Lookup", "cross_doc": "Across documents", "ambiguous": "Vague question",
+    "numeric": "Arithmetic", "refusal": "Out of scope", "canary": "Trap",
+    "rephrase_a": "Reworded pair", "rephrase_b": "Reworded pair",
+}
+FAILURES = {
+    "retrieval_miss": "Right passage not found", "prompt_defect": "Incomplete or badly formed",
+    "hallucination": "Not supported by the source", "wrong_refusal": "Refused a valid question",
+    "judge_unstable": "Judge disagreed with itself", "unexplained": "Unexplained",
+}
 
 
-def _render_header() -> None:
-    st.markdown(
-        """
-    <div class="brand-header">
-      <div>
-        <div class="brand-title">ForgeAI</div>
-        <div class="brand-subtitle">Autonomous agent synthesis, adversarial evaluation compiler, and verification engine</div>
-      </div>
-      <div>
-        <span class="brand-badge">Production Build</span>
-      </div>
-    </div>
-    """,
-        unsafe_allow_html=True,
-    )
+# ------------------------------------------------------------------ reading runs
+def read_json(path: Path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
 
 
-def _run_dirs() -> list[Path]:
-    base = ROOT
-    candidates = (
-        sorted([p for p in (base / "runs").glob("*") if p.is_dir()])
-        + sorted([p for p in (base / "demos").glob("*/run") if p.is_dir()])
-    )
-    return [c for c in candidates if (c / "definition.json").exists()]
+def read_lines(path: Path) -> list[dict]:
+    try:
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except (OSError, json.JSONDecodeError):
+        return []
 
 
-def _forge(*args: str) -> subprocess.CompletedProcess:
-    py = sys.executable
-    return subprocess.run(
-        [py, "-m", "forge.cli", *args],
-        check=False,
-        cwd=ROOT,
-        capture_output=True,
-        encoding="utf-8",  # Windows pipes default to cp1252, which cannot print "→"
-        errors="replace",
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        timeout=3600,
-    )
+def agents() -> dict[str, str]:
+    """Run folder -> label. Newest local builds first, then the committed demos."""
+    local = [p.parent for base in (ROOT / "runs", SCRATCH) for p in base.glob("*/definition.json")]
+    local.sort(key=lambda p: (p / "definition.json").stat().st_mtime, reverse=True)
+    demos = sorted(p.parent for p in (ROOT / "demos").glob("*/run/definition.json"))
+    return {str(p): f"{(read_json(p / 'definition.json') or {}).get('name', 'Agent')}  ·  "
+                    f"{p.relative_to(ROOT).as_posix()}" for p in local + demos}
 
 
-def _load_chunks(run_dir: Path) -> dict[str, str]:
-    chunks_file = run_dir / "chunks.jsonl"
-    if not chunks_file.exists():
-        return {}
-    chunks: dict[str, str] = {}
-    for line in chunks_file.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            try:
-                data = json.loads(line)
-                chunks[data.get("id", "")] = data.get("text", "")
-            except json.JSONDecodeError:
-                continue
-    return chunks
+def pick_agent() -> Path | None:
+    options = agents()
+    if not options:
+        st.info("No agents yet. Build one first.")
+        return None
+    if st.session_state.get("agent") not in options:
+        st.session_state["agent"] = next(iter(options))
+    return Path(st.selectbox("Agent", list(options), format_func=options.get, key="agent"))
 
 
-def _render_pipeline_flow() -> None:
-    html_code = """
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    :root {
-      --bg-card: rgba(22, 32, 50, 0.70);
-      --border-hairline: rgba(255, 255, 255, 0.08);
-      --border-highlight: rgba(255, 255, 255, 0.16);
-      --accent: #0284c7;
-      --accent-active: #38bdf8;
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
-    }
-    body {
-      margin: 0;
-      padding: 8px 4px 12px 4px;
-      background: transparent;
-      color: var(--text-primary);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      user-select: none;
-    }
-    .pipeline-container {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      position: relative;
-    }
-    .stage-node {
-      flex: 1;
-      background: var(--bg-card);
-      border: 1px solid var(--border-hairline);
-      border-top: 1px solid var(--border-highlight);
-      border-radius: 10px;
-      padding: 12px 6px;
-      text-align: center;
-      cursor: pointer;
-      position: relative;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.3), 0 4px 12px rgba(0,0,0,0.15);
-      min-height: 72px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      transition: all 0.2s ease;
-    }
-    .stage-node:hover {
-      border-color: rgba(2, 132, 199, 0.4);
-      transform: translateY(-1px);
-    }
-    .stage-node:active {
-      transform: scale(0.98);
-    }
-    .stage-node.active {
-      border-color: var(--accent-active);
-      background: rgba(30, 44, 70, 0.85);
-      box-shadow: 0 0 16px rgba(2, 132, 199, 0.25);
-    }
-    .stage-number {
-      font-size: 10px;
-      font-weight: 700;
-      color: #38bdf8;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 2px;
-    }
-    .stage-title {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text-primary);
-      line-height: 1.25;
-    }
-    .stage-sub {
-      font-size: 10px;
-      color: var(--text-muted);
-      margin-top: 3px;
-    }
-    .arrow-divider {
-      color: #475569;
-      font-size: 13px;
-      font-weight: 600;
-    }
-    .detail-drawer {
-      background: var(--bg-card);
-      border: 1px solid var(--border-hairline);
-      border-top: 1px solid var(--border-highlight);
-      border-radius: 10px;
-      padding: 14px 18px;
-      margin-top: 12px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.25);
-      min-height: 72px;
-      transition: opacity 0.2s ease;
-    }
-    .detail-header {
-      font-size: 13px;
-      font-weight: 600;
-      color: #38bdf8;
-      margin-bottom: 4px;
-    }
-    .detail-body {
-      font-size: 12px;
-      color: var(--text-secondary);
-      line-height: 1.5;
-    }
-  </style>
-</head>
-<body>
-  <div class="pipeline-container">
-    <div class="stage-node active" id="node-1" onclick="selectNode(1)">
-      <div class="stage-number">Stage 1</div>
-      <div class="stage-title">Intake Interview</div>
-      <div class="stage-sub">&le; 5 questions / auto</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-2" onclick="selectNode(2)">
-      <div class="stage-number">Stage 2</div>
-      <div class="stage-title">Groundability Guard</div>
-      <div class="stage-sub">Density matrix</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-3" onclick="selectNode(3)">
-      <div class="stage-number">Stage 3</div>
-      <div class="stage-title">Agent Generator</div>
-      <div class="stage-sub">Declarative JSON</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-4" onclick="selectNode(4)">
-      <div class="stage-number">Stage 4</div>
-      <div class="stage-title">Eval Compiler</div>
-      <div class="stage-sub">Adversarial gates</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-5" onclick="selectNode(5)">
-      <div class="stage-number">Stage 5</div>
-      <div class="stage-title">Layered Judge</div>
-      <div class="stage-sub">L0 check + L1 facts</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-6" onclick="selectNode(6)">
-      <div class="stage-number">Stage 6</div>
-      <div class="stage-title">Critic Optimizer</div>
-      <div class="stage-sub">Surgical patches</div>
-    </div>
-    <div class="arrow-divider">&rarr;</div>
-    <div class="stage-node" id="node-7" onclick="selectNode(7)">
-      <div class="stage-number">Stage 7</div>
-      <div class="stage-title">Honest Report</div>
-      <div class="stage-sub">Wilson CIs + triage</div>
-    </div>
-  </div>
-
-  <div class="detail-drawer" id="drawer">
-    <div class="detail-header" id="drawer-title">Stage 1: Intake Interviewer</div>
-    <div class="detail-body" id="drawer-desc">
-      Inspects the unstructured brief and document collection. Formulates at most 5 clarifying questions, each mapped to a concrete architectural decision. Automated mode (--auto) resolves conservative defaults without blocking.
-    </div>
-  </div>
-
-  <script>
-    const stageDetails = {
-      1: {
-        title: "Stage 1: Intake Interviewer",
-        desc: "Inspects the unstructured brief and document collection. Formulates at most 5 clarifying questions, each mapped to a concrete architectural decision. Automated mode (--auto) resolves conservative defaults without blocking."
-      },
-      2: {
-        title: "Stage 2: Groundability Guard",
-        desc: "Builds a topic-by-evidence density matrix over document chunks. Discovers unsupported topics requested in the brief and rewrites them into mandatory refusal constraints before agent generation begins."
-      },
-      3: {
-        title: "Stage 3: Declarative Agent Generator",
-        desc: "Emits the complete agent specification: versioned system prompt, retrieval hyperparameters, tool bindings with explicit justification, and a strict JSON output contract. Tools are attached only when justified by brief keywords."
-      },
-      4: {
-        title: "Stage 4: Adversarial Evaluation Compiler",
-        desc: "Synthesizes at least 15-20 test cases stratified across answerable lookups, out-of-scope questions, premise canaries, and rephrase pairs. Every expected fact must survive its source chunk."
-      },
-      5: {
-        title: "Stage 5: Layered Multi-Tier Judge",
-        desc: "Combines L0 deterministic code checks (valid citation IDs in index, JSON schema compliance, numeric derivation checks) with L1 micro-binary claim verification. Calculates Wilson score confidence intervals."
-      },
-      6: {
-        title: "Stage 6: Critic-Optimizer Loop",
-        desc: "Deconstructs failure modes into canonical classes (retrieval miss, prompt defect, hallucination, wrong refusal). Applies surgical versioned patches to the prompt or retrieval config rather than blind regeneration (max 3 iterations)."
-      },
-      7: {
-        title: "Stage 7: Honest Quality Report",
-        desc: "Generates the definitive Markdown audit artifact: per-iteration score progression, Wilson confidence bounds, tool selection and rejection rationales, groundability overrides, and remaining failure postmortems."
-      }
-    };
-
-    function selectNode(id) {
-      document.querySelectorAll('.stage-node').forEach(el => el.classList.remove('active'));
-      const target = document.getElementById('node-' + id);
-      if (target) target.classList.add('active');
-
-      const drawer = document.getElementById('drawer');
-      const title = document.getElementById('drawer-title');
-      const desc = document.getElementById('drawer-desc');
-
-      drawer.style.opacity = '0.5';
-      setTimeout(() => {
-        title.textContent = stageDetails[id].title;
-        desc.textContent = stageDetails[id].desc;
-        drawer.style.opacity = '1';
-      }, 50);
-    }
-  </script>
-</body>
-</html>
-    """
-    components.html(html_code, height=210)
+def tags(items, tone: str = "") -> str:
+    return "".join(f"<span class='tag {tone}'>{escape(str(i))}</span>" for i in items)
 
 
-# ------------------------------------------------------------- Main Application
-_render_header()
+def clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
-tab_pipeline, tab_factory, tab_runner, tab_evidence = st.tabs(
-    [
-        "Pipeline Architecture",
-        "Factory Studio",
-        "Agent Chat Runner",
-        "Evaluation Evidence",
-    ]
-)
 
-# ==================================================================== Tab 0
-with tab_pipeline:
-    st.subheader("Autonomous Pipeline Flow and Verification Stages")
-    st.caption("Interactive lifecycle of ForgeAI from raw brief to verified declarative agent.")
-    _render_pipeline_flow()
+@st.cache_data(ttl=5, show_spinner=False)
+def model_problem() -> str | None:
+    return OllamaBackend().problem()
 
-    st.markdown("---")
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown(
-            """
-        **Architectural Guarantee**
-        - Model proposes structured candidates; Python code disposes and verifies.
-        - Strict JSON schemas with automatic validation error repair loops.
-        - Idempotent SQLite indexing supporting dense nomic-embed and sparse BM25.
-        """
-        )
-    with c2:
-        st.markdown(
-            """
-        **Adversarial Self-Distrust**
-        - Expected facts must survive source chunk verification at compile time.
-        - Canaries planted on covered topics are eliminated by answerability gates.
-        - Inverted or negative claims rejected at birth.
-        """
-        )
-    with c3:
-        st.markdown(
-            """
-        **Honest Reporting**
-        - 95% Wilson confidence intervals across all evaluation cohorts.
-        - Complete failure postmortem classifying omissions vs hallucinations.
-        - Provenance tracing linking all citations directly to document spans.
-        """
-        )
 
-# ==================================================================== Tab 1
-with tab_factory:
-    st.subheader("Autonomous Agent Factory Studio")
-    st.caption("Synthesize a production-ready agent from an unstructured brief.")
+def model_ready() -> bool:
+    problem = model_problem()
+    if problem:
+        st.error(f"The local model isn't ready. {problem}")
+    return not problem
 
-    col_presets, col_config = st.columns([1, 2])
-    presets = {
-        "Custom Brief": {
-            "brief": "",
-            "docs": str(ROOT / "demos" / "hr" / "docs"),
-        },
-        "ShoreHR Policy (Maritime Staff)": {
-            "brief": (
-                "I need an assistant that answers HR policy questions for shore staff at "
-                "Northwind Maritime. The team asks things like how many annual leave days they get, "
-                "notice periods for vacation requests, sick leave rules, parental leave entitlements, "
-                "and what happens with unused days. It should only answer from our policy documents, "
-                "and politely refuse anything about salary, pensions, or sea-staff crewing rules, "
-                "which are handled by other departments. Tone should be plain and helpful for non-HR people."
-            ),
-            "docs": str(ROOT / "demos" / "hr" / "docs"),
-        },
-        "PortOps Logistics (Berths and Tariffs)": {
-            "brief": (
-                "I'm the port operations coordinator at Meridian Harbour (51.95 N, 4.14 E). I need an "
-                "assistant that answers vessel turnaround questions: which vessel is at which berth on a given "
-                "date, when the next vessel arrives at a berth, what a berth change or stay costs under our tariff "
-                "rules (port dues, occupancy, demurrage if free time is exceeded, pilotage by LOA, tugs), and it "
-                "should check current sea conditions at the port when I ask about movement windows. It must use our "
-                "berth schedule and bunker price sheets for lookups, do any arithmetic exactly, work out relative "
-                "dates correctly, and refuse anything about crew visas or cargo insurance, which other departments handle. "
-                "Plain, operational tone for watch officers."
-            ),
-            "docs": str(ROOT / "demos" / "portops" / "docs"),
-        },
-        "University Library (Lending Regulations)": {
-            "brief": (
-                "I'm the front-desk supervisor at the Greystone University library. I need an assistant that "
-                "answers student and staff questions about our lending rules: how many items each patron type can "
-                "borrow and for how long, renewals, fines and when borrowing gets blocked, holds and recalls, and "
-                "inter-library loans. It must only answer from our lending rules document, politely refuse anything "
-                "about library room bookings, IT passwords, or archiving donations, and keep a plain, friendly tone for students."
-            ),
-            "docs": str(ROOT / "demos" / "library" / "docs"),
-        },
-    }
 
-    selected_preset = st.selectbox(
-        "Load Domain Preset", list(presets.keys()), index=1
-    )
-    current_preset = presets[selected_preset]
+# ------------------------------------------------------------------ background build
+@st.cache_resource
+def job_slot() -> dict:
+    """One build at a time (one GPU). It lives in the server, so changing page or
+    reloading the browser does not stop it."""
+    return {"job": None}
 
-    brief_input = st.text_area(
-        "Project Brief",
-        value=current_preset["brief"],
-        height=130,
-        placeholder="Provide the one-paragraph brief describing domain, audience, and refusal boundaries...",
-    )
-    docs_input = st.text_input(
-        "Document Folder Path", value=current_preset["docs"]
-    ).strip().strip('"')  # Explorer's "Copy as path" adds quotes
 
-    fcol1, fcol2, fcol3, fcol4 = st.columns(4)
-    with fcol1:
-        auto_flag = st.checkbox(
-            "Unattended mode (--auto)",
-            value=True,
-            help="Uncheck to inspect and edit the compiled Requirements Document before final evaluation.",
-        )
-    with fcol2:
-        tournament_flag = st.checkbox(
-            "Prompt Tournament",
-            value=True,
-            help="Generate 3 candidate prompts and select via pilot eval tournament.",
-        )
-    with fcol3:
-        max_iters = st.number_input(
-            "Max Optimization Iterations",
-            min_value=1,
-            max_value=5,
-            value=3,
-        )
-    with fcol4:
-        max_tokens_budget = st.number_input(
-            "Token Budget (0 = unlimited)",
-            min_value=0,
-            max_value=2_000_000,
-            value=0,
-            step=10_000,
-        )
+def start_job(run_dir: Path, commands: list[list[str]], docs: str, draft: bool = False) -> None:
+    job = SimpleNamespace(dir=run_dir, docs=docs, draft=draft, start=time.time(), end=None,
+                          code=None, proc=None, stopped=False, log=run_dir / "ui_build.log")
 
-    run_name = st.text_input("Output Run Folder Name", value="studio_run")
-    out_folder = ROOT / "runs" / (run_name.strip() or "studio_run")
-    ready = bool(brief_input.strip() and Path(docs_input).is_dir())
+    def work() -> None:
+        code = 1
+        try:
+            with job.log.open("w", encoding="utf-8") as log:
+                for args in commands:
+                    if job.stopped:
+                        break
+                    job.proc = subprocess.Popen(
+                        [sys.executable, "-m", "forge.cli", *args], cwd=ROOT, stdout=log,
+                        stderr=subprocess.STDOUT,
+                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+                    code = job.proc.wait()
+                    if code:
+                        break
+        finally:
+            job.code, job.end = code, time.time()
 
-    if st.button("Synthesize Agent", type="primary", disabled=not ready):
-        out_folder.mkdir(parents=True, exist_ok=True)
-        brief_file = out_folder.parent / "studio_brief.md"
-        brief_file.write_text(brief_input, encoding="utf-8")
-        st.session_state["studio_last_run"] = str(out_folder)
+    job_slot()["job"] = job
+    threading.Thread(target=work, daemon=True).start()
 
-        if auto_flag:
-            with st.status("Executing autonomous full factory pipeline...", expanded=True) as status:
-                cmd_args = [
-                    "run",
-                    "--brief", str(brief_file),
-                    "--docs", docs_input,
-                    "--out", str(out_folder),
-                    "--auto",
-                    "--max-iterations", str(int(max_iters)),
-                ]
-                if not tournament_flag:
-                    cmd_args.append("--skip-tournament")
-                if int(max_tokens_budget) > 0:
-                    cmd_args.extend(["--max-tokens", str(int(max_tokens_budget))])
-                st.write("Running: forge " + " ".join(cmd_args))
-                res = _forge(*cmd_args)
-                if res.returncode == 0:
-                    status.update(label="Full factory pipeline completed", state="complete")
-                    st.success(f"Agent artifacts and report generated in {out_folder}")
-                else:
-                    status.update(label=f"Pipeline finished with code {res.returncode}", state="error")
-                    st.code(res.stderr or res.stdout)
+
+def stop_job(job) -> None:
+    job.stopped = True
+    if job.proc and job.proc.poll() is None:
+        job.proc.terminate()
+
+
+def progress_html(job) -> str:
+    """Stages are read from the files the factory writes, so this shows what really happened."""
+    d = job.dir
+
+    def fresh(name: str) -> bool:
+        p = d / name
+        return p.exists() and p.stat().st_mtime >= job.start - 1
+
+    stages = [("Read documents, check topics, write the agent", "definition.json")]
+    if not job.draft:
+        stages += [("Write the tests", "evalset.jsonl"), ("Test and improve", "results.jsonl"),
+                   ("Write the report", "report.md")]
+    details: dict[str, str] = {}
+    if fresh("definition.json"):
+        req = read_json(d / "requirements.json") or {}
+        tools = [t["name"] for t in (read_json(d / "definition.json") or {}).get("tools", [])]
+        bad = len(read_json(d / "quarantine.json") or [])
+        details["definition.json"] = (
+            f"Read {len(read_json(d / 'docmeta.json') or [])} files"
+            + (f", couldn't read {bad}" if bad else "")
+            + f". Tools: {escape(', '.join(tools)) or 'none needed'}.<br>"
+            + tags(req.get("must_answer_topics", []), "ok")
+            + tags([f"Refuses: {t}" for t in req.get("must_refuse_topics", [])], "bad"))
+    if fresh("evalset.jsonl"):
+        details["evalset.jsonl"] = f"Wrote {len(read_lines(d / 'evalset.jsonl'))} tests from the documents."
+    if fresh("results.jsonl") and (sc := read_json(d / "scorecard.json")):
+        details["results.jsonl"] = f"{sc['passed']} of {sc['total']} tests passed."
+
+    rows, reached = [], True
+    for n, (label, name) in enumerate(stages, 1):
+        if fresh(name):
+            state, mark = "done", "✓"
+        elif reached:
+            state, mark = ("now", str(n)) if job.end is None else ("failed", "!")
+            reached = False
         else:
-            with st.status("Drafting requirements for human checkpoint...", expanded=True) as status:
-                res = _forge(
-                    "build",
-                    "--brief", str(brief_file),
-                    "--docs", docs_input,
-                    "--out", str(out_folder),
-                    "--auto",
-                )
-                if res.returncode == 0:
-                    status.update(label="Requirements drafted — review & approve below", state="complete")
-                    st.session_state["studio_checkpoint_pending"] = str(out_folder)
-                else:
-                    status.update(label=f"Build failed with code {res.returncode}", state="error")
-                    st.code(res.stderr or res.stdout)
+            state, mark = "wait", str(n)
+        rows.append(f"<li class='{state}'><span class='dot'>{mark}</span><div><b>{label}</b>"
+                    f"<div class='small muted'>{details.get(name, '')}</div></div></li>")
+    return f"<div class='card'><ol class='steps'>{''.join(rows)}</ol></div>"
 
-    pending_dir = st.session_state.get("studio_checkpoint_pending")
-    if pending_dir and Path(pending_dir, "requirements.json").exists():
-        pdir = Path(pending_dir)
-        req_obj = RequirementsDoc.model_validate_json((pdir / "requirements.json").read_text(encoding="utf-8"))
-        st.markdown("### Human Checkpoint: Approve or Edit Requirements")
-        with st.form("req_checkpoint_form"):
-            ed_audience = st.text_input("Audience", value=req_obj.audience or "")
-            ed_tone = st.text_input("Tone", value=req_obj.tone or "")
-            ed_must_ans = st.text_area("Must-answer topics (one per line)", value="\n".join(req_obj.must_answer_topics))
-            ed_must_ref = st.text_area("Must-refuse topics (one per line)", value="\n".join(req_obj.must_refuse_topics))
-            approved = st.form_submit_button("Approve Requirements & Finish Factory Run")
-        if approved:
-            req_obj.audience = ed_audience.strip() or req_obj.audience
-            req_obj.tone = ed_tone.strip() or req_obj.tone
-            req_obj.must_answer_topics = [x.strip() for x in ed_must_ans.splitlines() if x.strip()]
-            req_obj.must_refuse_topics = [x.strip() for x in ed_must_ref.splitlines() if x.strip()]
-            req_path = pdir / "requirements.json"
-            req_path.write_text(req_obj.model_dump_json(indent=2), encoding="utf-8")
-            brief_file = out_folder.parent / "studio_brief.md"
-            with st.status("Regenerating from approved requirements and optimizing...", expanded=True) as status:
-                r1 = _forge("build", "--brief", str(brief_file), "--docs", docs_input, "--out", str(pdir), "--requirements", str(req_path))
-                r2 = _forge("evaluate", str(pdir), "--compile-only") if r1.returncode == 0 else r1
-                opt_args = ["optimize", str(pdir), "--max-iterations", str(int(max_iters))]
-                if not tournament_flag:
-                    opt_args.append("--skip-tournament")
-                if int(max_tokens_budget) > 0:
-                    opt_args.extend(["--max-tokens", str(int(max_tokens_budget))])
-                r3 = _forge(*opt_args) if r2.returncode == 0 else r2
-                r4 = _forge("report", str(pdir)) if r3.returncode == 0 else r3
-                if r4.returncode == 0:
-                    status.update(label="Approved build, optimization, and report completed", state="complete")
-                    st.session_state.pop("studio_checkpoint_pending", None)
-                else:
-                    status.update(label="Pipeline step failed", state="error")
-                    st.code(r4.stderr or r4.stdout)
 
-    show_dir = Path(st.session_state.get("studio_last_run", str(out_folder)))
-    if (show_dir / "report.md").exists():
-        st.markdown("### Generated Factory Report")
-        st.markdown((show_dir / "report.md").read_text(encoding="utf-8"))
+@st.fragment(run_every=2)
+def live_progress() -> None:
+    job = job_slot()["job"]
+    if job is None or job.end is not None:
+        st.rerun()  # leave the polling loop and draw the finished page
+    st.html(progress_html(job))
+    left, right = st.columns([4, 1], vertical_alignment="center")
+    left.caption(f"{clock(time.time() - job.start)} elapsed. "
+                 "You can open other pages while this runs.")
+    if right.button("Stop build", width="stretch"):
+        stop_job(job)
 
-# ==================================================================== Tab 2
-with tab_runner:
-    st.subheader("Generic Agent Runtime")
-    st.caption("Execute and interrogate any declarative agent artifact with live provenance inspection.")
 
-    runs = _run_dirs()
-    if not runs:
-        st.info("No synthesized agent runs discovered.")
+# ------------------------------------------------------------------ build page
+def apply_preset() -> None:
+    demo = PRESETS.get(st.session_state["preset"] or "My own")
+    home = ROOT / "demos" / str(demo)
+    st.session_state["brief"] = (home / "brief.md").read_text(encoding="utf-8").strip() if demo else ""
+    st.session_state["docs"] = str(home / "docs") if demo else ""
+
+
+def build_args(out: Path, docs: str) -> list[str]:
+    return ["--brief", str(out / "brief.md"), "--docs", docs, "--out", str(out)]
+
+
+def tuning_args() -> list[str]:
+    s = st.session_state
+    return (["--max-iterations", str(s["rounds"])]
+            + ([] if s["tournament"] else ["--skip-tournament"])
+            + (["--max-tokens", str(s["token_cap"])] if s["token_cap"] else []))
+
+
+def show_files(docs: str) -> bool:
+    """List what is in the folder. True when there is something to build from."""
+    if not docs:
+        return False
+    if not Path(docs).is_dir():
+        st.error("That folder doesn't exist. Check the path.")
+        return False
+    files = sorted(p for p in Path(docs).rglob("*")
+                   if p.is_file() and not p.name.startswith((".", "~$")))
+    good = [p.name for p in files if p.suffix.lower() in SUPPORTED]
+    bad = [f"Can't read {p.name}" for p in files if p.suffix.lower() not in SUPPORTED]
+    st.html(tags(good[:12]) + (tags([f"and {len(good) - 12} more"]) if len(good) > 12 else "")
+            + tags(bad[:6], "bad") + (tags([f"and {len(bad) - 6} more"], "bad") if len(bad) > 6 else ""))
+    if not good:
+        st.error(f"No readable files here. Supported types: {', '.join(sorted(SUPPORTED))}.")
+    return bool(good)
+
+
+def page_build() -> None:
+    st.title("Build an agent")
+    st.html("<p class='lead'>Describe the assistant you need and point to its documents. "
+            "ForgeAI writes it, tests it against those documents, and reports what still fails.</p>")
+    job = job_slot()["job"]
+    if job:
+        live_progress() if job.end is None else finished_build(job)
+        return
+
+    ready = model_ready()
+    st.segmented_control("Start from", list(PRESETS), key="preset", on_change=apply_preset)
+    st.text_area("Brief", key="brief", height=150,
+                 placeholder="Who is it for, what should it answer, and what must it refuse?")
+    st.text_input("Document folder", key="docs", placeholder=r"C:\path\to\documents")
+    brief = st.session_state["brief"].strip()
+    docs = st.session_state["docs"].strip().strip('"')  # Explorer's "Copy as path" adds quotes
+    has_files = show_files(docs)
+
+    with st.expander("Options"):
+        a, b = st.columns(2, gap="large")
+        a.toggle("Let me review the topics first", key="review",
+                 help="Pauses once the topics are drafted, so you can edit them.")
+        a.toggle("Try three prompts and keep the best", key="tournament")
+        a.text_input("Save as", key="run_name")
+        b.slider("Improvement rounds", 1, 3, key="rounds", help="Each round repeats every test.")
+        b.number_input("Token limit (0 for none)", 0, 2_000_000, step=10_000, key="token_cap")
+
+    if st.button("Build agent", type="primary", disabled=not (brief and has_files and ready)):
+        name = re.sub(r"[^\w-]+", "_", st.session_state["run_name"]).strip("_") or "studio_run"
+        out = SCRATCH / name
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "brief.md").write_text(brief, encoding="utf-8")
+        review = st.session_state["review"]
+        command = ["build" if review else "run", *build_args(out, docs), "--auto"]
+        start_job(out, [command + ([] if review else tuning_args())], docs, draft=review)
+        st.rerun()
+
+
+def finished_build(job) -> None:
+    ok = job.code == 0 and not job.stopped
+    if ok and job.draft:
+        review_form(job)
+        return
+    if ok:
+        st.subheader(f"{(read_json(job.dir / 'definition.json') or {}).get('name', 'Your agent')} is ready")
+        if sc := read_json(job.dir / "scorecard.json"):
+            st.html(f"<div class='card'>{score_html('Score', sc)}</div>")
     else:
-        run_labels = {str(r): f"{r.parent.name} ({r})" for r in runs}
-        selected_run_str = st.selectbox(
-            "Select Agent Artifact",
-            options=list(run_labels.keys()),
-            format_func=lambda x: run_labels[x],
-        )
-        selected_run = Path(selected_run_str)
+        st.subheader("Build stopped" if job.stopped else "The build didn't finish")
+        if not job.stopped:
+            log = job.log.read_text(encoding="utf-8", errors="replace") if job.log.exists() else ""
+            st.code(log.strip()[-1500:] or "The factory printed no message.", language=None)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if ok:
+            chat, results = st.button("Chat with it", type="primary"), st.button("See results")
+            if chat or results:
+                st.session_state["agent"] = str(job.dir)
+                st.switch_page(CHAT if chat else RESULTS)
+        if st.button("Build another" if ok else "Back to the brief",
+                     type="secondary" if ok else "primary"):
+            job_slot()["job"] = None
+            st.rerun()
+        st.caption(f"Took {clock(job.end - job.start)}")
+    st.html(progress_html(job))
 
-        if (selected_run / "definition.json").exists():
-            defn_data = json.loads(
-                (selected_run / "definition.json").read_text(encoding="utf-8")
-            )
-            col_m1, col_m2, col_m3, col_m4 = st.columns(4)
-            with col_m1:
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Agent Name</div><div class='kpi-value'>{defn_data.get('name', 'Agent')}</div><div class='kpi-caption'>v{defn_data.get('version', 1)} (iter {defn_data.get('iteration', 0)})</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with col_m2:
-                tools_attached = [t["name"] for t in defn_data.get("tools", [])]
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Tools Attached</div><div class='kpi-value'>{len(tools_attached)}</div><div class='kpi-caption'>{', '.join(tools_attached) or 'Pure RAG'}</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with col_m3:
-                r_cfg = defn_data.get("retrieval", {})
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Retrieval Config</div><div class='kpi-value'>k={r_cfg.get('top_k_dense', 5)}+{r_cfg.get('top_k_sparse', 8)}</div><div class='kpi-caption'>Hybrid RRF (k={r_cfg.get('rrf_k', 60)})</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with col_m4:
-                rej_tools = [
-                    t["name"] for t in defn_data.get("rejected_tools", [])
-                ]
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Tools Rejected</div><div class='kpi-value'>{len(rej_tools)}</div><div class='kpi-caption'>{', '.join(rej_tools) or 'None'}</div></div>",
-                    unsafe_allow_html=True,
-                )
 
-        chunks_map = _load_chunks(selected_run)
+def review_form(job) -> None:
+    req = RequirementsDoc.model_validate_json(
+        (job.dir / "requirements.json").read_text(encoding="utf-8"))
+    st.subheader("Review the topics")
+    st.caption("Testing starts when you approve. Put one topic on each line.")
+    if req.groundability and (gaps := [r.topic for r in req.groundability.rewritten_to_refusal]):
+        st.warning("You asked for these, but the documents don't cover them: " + "; ".join(gaps))
+    with st.form("review_form"):
+        a, b = st.columns(2)
+        audience = a.text_input("Audience", req.audience or "")
+        tone = b.text_input("Tone", req.tone or "")
+        answer = a.text_area("Will answer", "\n".join(req.must_answer_topics), height=190)
+        refuse = b.text_area("Will refuse", "\n".join(req.must_refuse_topics), height=190)
+        approved = st.form_submit_button("Approve and continue", type="primary")
+    if st.button("Discard draft"):
+        job_slot()["job"] = None
+        st.rerun()
+    if approved:
+        req.audience, req.tone = audience.strip() or req.audience, tone.strip() or req.tone
+        req.must_answer_topics = [x.strip() for x in answer.splitlines() if x.strip()]
+        req.must_refuse_topics = [x.strip() for x in refuse.splitlines() if x.strip()]
+        path, out = job.dir / "approved_requirements.json", str(job.dir)
+        path.write_text(req.model_dump_json(indent=2), encoding="utf-8")
+        start_job(job.dir, [
+            ["build", *build_args(job.dir, job.docs), "--requirements", str(path)],
+            ["evaluate", out, "--compile-only"],
+            ["optimize", out, *tuning_args()],
+            ["report", out]], job.docs)
+        st.rerun()
 
-        state_key = f"messages_{selected_run.name}_{selected_run.parent.name}"
-        if state_key not in st.session_state:
-            st.session_state[state_key] = []
 
-        for msg in st.session_state[state_key]:
-            with st.chat_message(msg["role"]):
-                if msg.get("refused"):
-                    st.markdown(
-                        "<span class='refusal-badge'>Refused: Out of Scope / Ungrounded</span>",
-                        unsafe_allow_html=True,
-                    )
-                elif msg.get("citations"):
-                    st.markdown(
-                        "<span class='grounded-badge'>Grounded Response</span>",
-                        unsafe_allow_html=True,
-                    )
-                st.write(msg["content"])
-                if msg.get("citations"):
-                    pills = "".join(
-                        f"<span class='citation-pill'>{c}</span>"
-                        for c in msg["citations"]
-                    )
-                    st.markdown(
-                        f"<div style='margin-top:6px;'>{pills}</div>",
-                        unsafe_allow_html=True,
-                    )
+# ------------------------------------------------------------------ chat page
+def ask(run: Path, defn: AgentDefinition, question: str) -> dict:
+    try:
+        index = HybridIndex(run / "index.sqlite")
+        try:
+            r = ForgeAgent(Harness(OllamaBackend()), index, defn, run_dir=run).answer(question)
+        finally:
+            index.close()  # an open handle blocks a rebuild on Windows
+    except Exception as exc:
+        return {"role": "assistant", "text": f"That question failed: {exc}. Try again."}
+    return {"role": "assistant", "text": r.answer or "(no answer)", "refused": r.refused,
+            "citations": r.citations, "tools": r.tool_calls}
 
-        query = st.chat_input("Ask the agent a question...")
-        if query:
-            st.session_state[state_key].append(
-                {"role": "user", "content": query}
-            )
-            with st.chat_message("user"):
-                st.write(query)
 
-            with st.chat_message("assistant"):
-                with st.spinner("Retrieving evidence and formulating answer..."):
-                    try:
-                        definition = AgentDefinition.model_validate_json(
-                            (selected_run / "definition.json").read_text(
-                                encoding="utf-8"
-                            )
-                        )
-                        index = HybridIndex(selected_run / "index.sqlite")
-                        agent = ForgeAgent(
-                            Harness(OllamaBackend()), index, definition, run_dir=selected_run
-                        )
-                        try:
-                            resp = agent.answer(query)
-                        finally:
-                            index.close()  # an open handle blocks a rebuild on Windows
+def example_questions(run: Path) -> list[str]:
+    passed = {r["case_id"] for r in read_lines(run / "results.jsonl") if r["passed"]}
+    cases = [c for c in read_lines(run / "evalset.jsonl") if c["id"] in passed]
+    return ([c["question"] for c in cases if c["kind"] == "answerable"][:2]
+            + [c["question"] for c in cases if c["expected_refusal"]][:1])
 
-                        if resp.refused:
-                            st.markdown(
-                                "<span class='refusal-badge'>Refused: Out of Scope / Ungrounded</span>",
-                                unsafe_allow_html=True,
-                            )
-                        else:
-                            st.markdown(
-                                "<span class='grounded-badge'>Grounded Response</span>",
-                                unsafe_allow_html=True,
-                            )
 
-                        st.write(
-                            resp.answer or "(The agent declined to answer.)"
-                        )
-                        if resp.citations:
-                            pills = "".join(
-                                f"<span class='citation-pill'>{c}</span>"
-                                for c in resp.citations
-                            )
-                            st.markdown(
-                                f"<div style='margin-top:6px;'>{pills}</div>",
-                                unsafe_allow_html=True,
-                            )
+def page_chat() -> None:
+    st.title("Chat")
+    run = pick_agent()
+    if run is None:
+        return
+    defn = AgentDefinition.model_validate_json((run / "definition.json").read_text(encoding="utf-8"))
+    chunks = {c["id"]: c["text"] for c in read_lines(run / "chunks.jsonl")}
+    names = {m["doc_id"]: m["filename"] for m in read_json(run / "docmeta.json") or []}
+    tools = ", ".join(t.name for t in defn.tools) or "none, it answers from the documents alone"
+    st.caption(f"Documents: {', '.join(names.values())}. Tools: {tools}.")
+    if (job := job_slot()["job"]) and job.end is None:
+        st.info("A build is using the model, so answers will be slower.")
+    ready = model_ready()
+    log = st.session_state.setdefault("chats", {}).setdefault(str(run), [])
 
-                        st.session_state[state_key].append(
-                            {
-                                "role": "assistant",
-                                "content": resp.answer,
-                                "citations": resp.citations,
-                                "refused": resp.refused,
-                            }
-                        )
-                    except Exception as e:
-                        st.error(f"Error querying agent: {e}")
+    def show(msg: dict) -> None:
+        user = msg["role"] == "user"
+        with st.chat_message(msg["role"], avatar=f":material/{'person' if user else 'smart_toy'}:"):
+            if msg.get("refused"):
+                st.html("<span class='tag bad'>Refused</span>")
+            st.markdown(msg["text"].replace("$", r"\$"))  # two dollar signs would render as maths
+            for cid in msg.get("citations", []):
+                with st.expander(f"{names.get(cid.split('#')[0], 'Source')}  ·  {cid}",
+                                 icon=":material/description:"):
+                    st.text(chunks.get(cid, "This passage isn't in the index."))
+            for call in msg.get("tools", []):
+                with st.expander(f"Used {call.get('tool')}", icon=":material/build:"):
+                    st.json(call.get("args", {}))
+                    st.text(str(call.get("result", ""))[:1500])
 
-        if chunks_map:
-            with st.expander("Inspect Grounded Document Chunks (Index Provenance)"):
-                cid_inspect = st.selectbox(
-                    "Select Chunk ID to inspect", list(chunks_map.keys())
-                )
-                if cid_inspect:
-                    st.text_area(
-                        "Chunk Text",
-                        value=chunks_map[cid_inspect],
-                        height=140,
-                        disabled=True,
-                    )
+    for msg in log:
+        show(msg)
+    question = st.chat_input("Ask a question", disabled=not ready)
+    if not log and not question:
+        ideas, box = example_questions(run), st.empty()
+        with box.container():
+            if ideas:
+                st.caption("Try one of its test questions")
+            for i, idea in enumerate(ideas):
+                if st.button(idea, key=f"idea{i}", disabled=not ready):
+                    question = idea
+        if question:
+            box.empty()
+    if question:
+        log.append({"role": "user", "text": question})
+        show(log[-1])
+        with st.spinner("Searching the documents"):
+            log.append(ask(run, defn, question))
+        st.rerun()
+    if log and st.button("Clear conversation"):
+        log.clear()
+        st.rerun()
 
-# ==================================================================== Tab 3
-with tab_evidence:
-    st.subheader("Evaluation Evidence and Benchmark Analysis")
-    st.caption("Empirical scoring, Wilson confidence intervals, and comparative baseline analysis.")
 
-    ev_runs = _run_dirs()
-    if ev_runs:
-        sel_ev_str = st.selectbox(
-            "Select Run Artifact to Inspect",
-            options=[str(r) for r in ev_runs],
-            format_func=lambda x: f"{Path(x).parent.name} ({x})",
-            key="ev_select",
-        )
-        p = Path(sel_ev_str)
+# ------------------------------------------------------------------ results page
+def score_html(label: str, sc: dict, sub: bool = False) -> str:
+    c, lo, hi = " sub" * sub, sc["wilson_low"] * 100, sc["wilson_high"] * 100
+    return (
+        f"<div class='score'><div><div class='small muted'>{escape(label)}</div>"
+        f"<div class='num{c}'>{sc['score']:.0%}</div>"
+        f"<div class='small muted'>{sc['passed']} of {sc['total']} tests</div></div>"
+        f"<div><div class='scale{c}'><i style='left:{lo:.1f}%;width:{hi - lo:.1f}%'></i>"
+        f"<u style='left:{sc['score'] * 100:.1f}%'></u></div>"
+        f"<div class='ends small muted'><span>0%</span><span>95% interval: {lo:.0f}% to {hi:.0f}%</span>"
+        "<span>100%</span></div></div></div>")
 
-        mcol1, mcol2, mcol3, mcol4 = st.columns(4)
-        if (p / "scorecard.json").exists():
-            sc = json.loads((p / "scorecard.json").read_text(encoding="utf-8"))
-            with mcol1:
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Verification Score</div><div class='kpi-value'>{sc['score']:.0%}</div><div class='kpi-caption'>{sc['passed']} of {sc['total']} cases passed</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with mcol2:
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>95% Wilson CI</div><div class='kpi-value'>[{sc['wilson_low']:.0%}, {sc['wilson_high']:.0%}]</div><div class='kpi-caption'>Statistically sound error bounds</div></div>",
-                    unsafe_allow_html=True,
-                )
 
-        if (p / "ledger.json").exists():
-            ledger = json.loads((p / "ledger.json").read_text(encoding="utf-8"))
-            entries = ledger.get("entries", [])
-            totals = ledger.get("totals") or {
-                "calls": len(entries),
-                "in_tokens": sum(e.get("in_tokens", 0) for e in entries),
-                "out_tokens": sum(e.get("out_tokens", 0) for e in entries),
-                "latency_ms": sum(e.get("latency_ms", 0) for e in entries),
-            }
-            with mcol3:
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Model Calls</div><div class='kpi-value'>{totals.get('calls', 0)}</div><div class='kpi-caption'>{totals.get('latency_ms', 0) / 1000:.1f}s total latency</div></div>",
-                    unsafe_allow_html=True,
-                )
-            with mcol4:
-                tokens = totals.get("in_tokens", 0) + totals.get(
-                    "out_tokens", 0
-                )
-                st.markdown(
-                    f"<div class='kpi-card'><div class='kpi-label'>Token Budget</div><div class='kpi-value'>{tokens:,}</div><div class='kpi-caption'>{totals.get('in_tokens', 0):,} in / {totals.get('out_tokens', 0):,} out</div></div>",
-                    unsafe_allow_html=True,
-                )
+def why_failed(case: dict, r: dict) -> list[str]:
+    checks = [
+        (r.get("parse_failed"), "The answer wasn't in the required format."),
+        (case["expected_refusal"] and not r["refused"], "It should have refused."),
+        (not case["expected_refusal"] and r["refused"], "It refused, but a test expected an answer."),
+        (r.get("cited_valid") is False, "It cited a passage it wasn't given."),
+        (r.get("expected_retrieved") is False, "Search didn't find the right passage."),
+        (r.get("numeric_ok") is False, f"The number differs from the expected {case.get('expected_value')}."),
+        *[(not hit, f"Missing fact: {fact}") for fact, hit in r.get("fact_matches", {}).items()],
+        (r.get("grounded") is False, "The judge found no support for it in the cited text."),
+    ]
+    return [text for failed, text in checks if failed] or ["No single check explains it."]
 
-        if (p / "scorecard_baseline_human.json").exists():
-            st.markdown("### Comparative Evaluation: Autonomous Factory vs. Human-Authored Baseline")
-            base_sc = json.loads(
-                (p / "scorecard_baseline_human.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            bcol1, bcol2 = st.columns(2)
-            with bcol1:
-                delta = sc["score"] - base_sc["score"]
-                st.markdown(
-                    f"""
-                <div class="kpi-card" style="border-left: 4px solid #10b981;">
-                  <div class="kpi-label">Autonomous Factory Agent</div>
-                  <div class="kpi-value">{sc['score']:.0%} <span style="font-size:14px; color:#10b981;">({delta:+.0%})</span></div>
-                  <div class="kpi-caption">95% CI [{sc['wilson_low']:.0%}, {sc['wilson_high']:.0%}] | Passed {sc['passed']}/{sc['total']}</div>
-                </div>
-                """,
-                    unsafe_allow_html=True,
-                )
-            with bcol2:
-                st.markdown(
-                    f"""
-                <div class="kpi-card" style="border-left: 4px solid #94a3b8;">
-                  <div class="kpi-label">Human-Authored Baseline</div>
-                  <div class="kpi-value">{base_sc['score']:.0%}</div>
-                  <div class="kpi-caption">95% CI [{base_sc['wilson_low']:.0%}, {base_sc['wilson_high']:.0%}] | Passed {base_sc['passed']}/{base_sc['total']}</div>
-                </div>
-                """,
-                    unsafe_allow_html=True,
-                )
-            if (p / "results.jsonl").exists() and (p / "results_baseline_human.jsonl").exists():
-                fac_res = {r["case_id"]: r for r in (json.loads(l) for l in (p / "results.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())}
-                hum_res = {r["case_id"]: r for r in (json.loads(l) for l in (p / "results_baseline_human.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())}
-                beats = [k for k in fac_res if fac_res[k]["passed"] and not hum_res.get(k, {}).get("passed")]
-                loses = [k for k in fac_res if not fac_res[k]["passed"] and hum_res.get(k, {}).get("passed")]
-                st.caption(
-                    f"Factory beats human on {', '.join(beats) or 'none'}; "
-                    f"loses to human on {', '.join(loses) or 'none'}."
-                )
 
-        if (p / "iterations.json").exists():
-            st.markdown("### Optimization Iterations and Surgical Patches")
-            it_data = json.loads(
-                (p / "iterations.json").read_text(encoding="utf-8")
-            )
-            entries = it_data.get("entries", [])
-            if entries:
-                rows = []
-                for entry in entries:
-                    sc_i = entry.get("scorecard", {})
-                    patches = entry.get("patches", [])
-                    if patches:
-                        for patch in patches:
-                            rows.append(
-                                {
-                                    "Iteration": f"Iter {sc_i.get('iteration', 0)}",
-                                    "Score": f"{sc_i.get('score', 0):.0%}",
-                                    "Target Failure Class": patch.get(
-                                        "failure_class", ""
-                                    ),
-                                    "Surgical Modification": patch.get(
-                                        "change", ""
-                                    ),
-                                    "Score Trajectory": f"{patch.get('score_before', 0):.0%} -> {patch.get('score_after', 0):.0%}",
-                                }
-                            )
-                    else:
-                        rows.append(
-                            {
-                                "Iteration": f"Iter {sc_i.get('iteration', 0)}",
-                                "Score": f"{sc_i.get('score', 0):.0%}",
-                                "Target Failure Class": "Initial Synthesis",
-                                "Surgical Modification": entry.get(
-                                    "note", "Base candidate generated"
-                                ),
-                                "Score Trajectory": "-",
-                            }
-                        )
-                st.dataframe(rows, width="stretch")
+def tests_html(rows: list[tuple[dict, dict]]) -> str:
+    out = []
+    for case, r in rows:
+        ok = r["passed"]
+        if case["expected_refusal"]:
+            expected = "A refusal"
+        else:
+            expected = "; ".join(case["expected_facts"]) or str(case.get("expected_value") or "A supported answer")
+        fields = [("Expected", escape(expected)),
+                  ("Agent said", escape(r["answer"] or ("Refused" if r["refused"] else "(empty)"))),
+                  ("Cited", escape(", ".join(r["citations"]) or "Nothing"))]
+        if not ok:
+            fields.insert(2, ("Why it failed", "<br>".join(map(escape, why_failed(case, r)))))
+        out.append(
+            f"<details><summary><span class='tag {'ok' if ok else 'bad'}'>{'Pass' if ok else 'Fail'}</span>"
+            f"<span>{escape(case['question'])}</span>"
+            f"<span class='small muted'>{KINDS.get(case['kind'], case['kind'])} · {case['id']}</span></summary>"
+            "<div class='body'><dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in fields)
+            + "</dl></div></details>")
+    return f"<div class='rows'>{''.join(out)}</div>"
 
-        if (p / "report.md").exists():
-            st.markdown("---")
-            st.markdown("### Verified Quality Report")
-            st.markdown((p / "report.md").read_text(encoding="utf-8"))
+
+def table(head: list[str], rows: list[list[str]]) -> str:
+    return ("<div class='card'><table class='plain'><thead><tr>" + "".join(f"<th>{h}</th>" for h in head)
+            + "</tr></thead><tbody>"
+            + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+            + "</tbody></table></div>")
+
+
+def show_tests(run: Path, sc: dict) -> None:
+    results = {r["case_id"]: r for r in read_lines(run / "results.jsonl")}
+    pairs = [(c, results[c["id"]]) for c in read_lines(run / "evalset.jsonl") if c["id"] in results]
+    failed = [p for p in pairs if not p[1]["passed"]]
+    passed = [p for p in pairs if p[1]["passed"]]
+    groups = {f"Failed ({len(failed)})": failed, f"Passed ({len(passed)})": passed, f"All ({len(pairs)})": pairs}
+    choice = st.segmented_control("Show", list(groups), default=next(iter(groups)),
+                                  label_visibility="collapsed", key=f"filter_{run}")
+    rows = groups.get(choice, pairs)
+    if rows is failed and sc.get("by_failure"):
+        st.html(tags([f"{FAILURES.get(k, k)}: {n}" for k, n in sc["by_failure"].items()], "bad"))
+    if rows:
+        st.html(tests_html(rows))
+    else:
+        st.caption("No tests in this group.")
+
+
+def show_improvements(run: Path, sc: dict) -> None:
+    entries = (read_json(run / "iterations.json") or {}).get("entries", [])
+    rows = []
+    for patch in (p for e in entries for p in e["patches"]):
+        undone = patch.get("rolled_back")
+        rows.append([
+            str(patch["iteration"] + 1), escape(FAILURES.get(patch["failure_class"], patch["failure_class"])),
+            escape(patch["change"]), f"{patch['score_before']:.0%} to {patch['score_after']:.0%}",
+            tags(["Rolled back" if undone else "Kept"], "bad" if undone else "ok")])
+    if not rows:
+        st.caption("No changes were made.")
+        return
+    st.html(table(["Round", "Main problem", "Change made", "Score", "Outcome"], rows))
+    best = max(e["scorecard"]["passed"] for e in entries)
+    if best != sc["passed"]:
+        st.caption(f"The best round passed {best} tests; the final score of {sc['passed']} was "
+                   "recorded separately. Answers vary slightly between runs.")
+
+
+def show_scope(run: Path) -> None:
+    req, defn = read_json(run / "requirements.json") or {}, read_json(run / "definition.json") or {}
+    rows = []
+    for r in (req.get("groundability") or {}).get("rows", []):
+        missing = r["status"] == "unsupported"
+        rows.append([escape(r["topic"]), tags(["Not covered" if missing else "Covered"], "bad" if missing else "ok"),
+                     escape(", ".join(r["supporting_chunk_ids"]) or (r.get("note") or "")[:200])])
+    if rows:
+        st.html(table(["Topic requested", "In the documents?", "Evidence"], rows))
+    st.subheader("Will refuse")
+    st.html(tags(req.get("must_refuse_topics") or ["Nothing listed"], "bad"))
+    st.subheader("Tools")
+    st.html(table(["Tool", "Decision", "Reason"], [
+        *[[escape(t["name"]), tags(["Attached"], "ok"), escape(t["justification"])] for t in defn.get("tools", [])],
+        *[[escape(t["name"]), tags(["Left out"]), escape(t["reason"])] for t in defn.get("rejected_tools", [])]]))
+
+
+def page_results() -> None:
+    st.title("Results")
+    run = pick_agent()
+    if run is None:
+        return
+    sc, base = read_json(run / "scorecard.json"), read_json(run / "scorecard_baseline_human.json")
+    if not sc:
+        st.info("This agent hasn't been tested yet. Its results appear when its build finishes.")
+        return
+    body = score_html("Built by ForgeAI" if base else "Score", sc)
+    if base:
+        gap = abs(sc["passed"] - base["passed"])
+        overlap = sc["wilson_low"] <= base["wilson_high"] and base["wilson_low"] <= sc["wilson_high"]
+        body += (score_html("Written by hand", base, sub=True)
+                 + f"<p class='small muted' style='margin:24px 0 0'>They differ by {gap} test{'s' * (gap != 1)}. "
+                 + ("The intervals overlap, so this doesn't show that either one is better."
+                    if overlap else "The intervals don't overlap.") + "</p>")
+    st.html(f"<div class='card'>{body}</div>")
+
+    tests, tuning, scope, full = st.tabs(["Tests", "Improvements", "Topics and tools", "Full report"])
+    with tests:
+        show_tests(run, sc)
+    with tuning:
+        show_improvements(run, sc)
+    with scope:
+        show_scope(run)
+    with full:
+        if (run / "report.md").exists():
+            text = (run / "report.md").read_text(encoding="utf-8")
+            st.download_button("Download report", text, file_name="report.md", mime="text/markdown")
+            st.markdown(text.replace("$", r"\$"))
+        else:
+            st.caption("No report yet.")
+
+    if entries := (read_json(run / "ledger.json") or {}).get("entries", []):
+        tokens = sum(e.get("in_tokens", 0) + e.get("out_tokens", 0) for e in entries)
+        seconds = sum(e.get("latency_ms", 0) for e in entries) / 1000
+        st.caption(f"Cost: {len(entries)} model calls, {tokens:,} tokens, {seconds / 60:.0f} minutes of model time.")
+
+
+# ------------------------------------------------------------------ how it works
+def page_how() -> None:
+    st.title("How it works")
+    st.html("<p class='lead'>The model proposes, code decides. Wherever a small model could go wrong, "
+            "code checks what it can and the report shows the rest.</p>")
+    st.html(table(["Step", "The model", "Code"], [
+        ["<b>1. Interview</b>", "Suggests questions about the brief",
+         "Keeps at most five, each tied to a design decision. Unattended runs record the defaults as assumptions"],
+        ["<b>2. Check topics</b>", "Judges whether the documents cover each topic",
+         "Confirms the evidence exists. Topics without it move to the refuse list"],
+        ["<b>3. Write the agent</b>", "Drafts prompts and suggests tools",
+         "Rejects tools the brief doesn't need, and saves the agent as data"],
+        ["<b>4. Write the tests</b>", "Writes questions, traps and reworded pairs",
+         "Drops tests whose expected facts fail a check against their source"],
+        ["<b>5. Judge</b>", "Answers yes or no about one fact at a time",
+         "Checks citations, numbers and refusals, then calculates the score and its interval"],
+        ["<b>6. Improve</b>", "Answers the tests again after each change",
+         "Finds the most common failure, applies one patch, and rolls it back if the score drops"],
+        ["<b>7. Report</b>", "Not used", "Writes up the score, the remaining failures and the cost"],
+    ]))
+
+
+# ------------------------------------------------------------------ app shell
+st.set_page_config(page_title="ForgeAI", page_icon=":material/construction:", layout="wide")
+st.html(Path(__file__).with_name("style.css"))
+st.logo(Path(__file__).with_name("logo.svg"), size="large")
+DEFAULTS = {"preset": "My own", "brief": "", "docs": "", "review": False, "tournament": True,
+            "run_name": "studio_run", "rounds": 1, "token_cap": 0, "agent": None}
+for key, value in DEFAULTS.items():
+    # re-assigning keeps a widget's value while its page is not on screen
+    st.session_state[key] = st.session_state.get(key, value)
+
+CHAT = st.Page(page_chat, title="Chat", icon=":material/forum:", url_path="chat")
+RESULTS = st.Page(page_results, title="Results", icon=":material/fact_check:", url_path="results")
+st.navigation([
+    st.Page(page_build, title="Build", icon=":material/construction:", default=True), CHAT, RESULTS,
+    st.Page(page_how, title="How it works", icon=":material/schema:", url_path="how"),
+], position="top").run()

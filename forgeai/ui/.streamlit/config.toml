@@ -1,0 +1,33 @@
+# Lives beside app.py so the theme applies whatever folder Streamlit is started from.
+# System fonts only: the UI must look the same without internet.
+[theme]
+font = "'Segoe UI Variable Text', 'Segoe UI', -apple-system, system-ui, sans-serif"
+headingFont = "'Segoe UI Variable Display', 'Segoe UI', -apple-system, system-ui, sans-serif"
+codeFont = "'Cascadia Mono', Consolas, ui-monospace, monospace"
+baseRadius = "12px"
+buttonRadius = "full"
+showWidgetBorder = true
+headingFontSizes = ["34px", "22px", "17px", "15px", "14px", "13px"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+
+[theme.light]
+primaryColor = "#1469ad"
+backgroundColor = "#f5f7fa"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#14202b"
+linkColor = "#1469ad"
+borderColor = "#d5dde5"
+
+[theme.dark]
+primaryColor = "#1b75bc"
+backgroundColor = "#0b1118"
+secondaryBackgroundColor = "#141d28"
+textColor = "#e8edf3"
+linkColor = "#74bdf2"
+borderColor = "#263342"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

@@ -1,0 +1,126 @@
+/* Streamlit sets color-scheme on the app, so light-dark() follows the chosen theme. */
+.stApp {
+  --surface: light-dark(#ffffff, #141d28);
+  --line: light-dark(#dde4eb, #243140);
+  --ink-2: light-dark(#51606e, #a3b1bf);
+  --accent: light-dark(#1469ad, #74bdf2);
+  --accent-soft: light-dark(#e2eef8, #16324a);
+  --ok: light-dark(#12704a, #5fd0a0);
+  --ok-soft: light-dark(#dff3ea, #12362a);
+  --bad: light-dark(#a83226, #f3948a);
+  --bad-soft: light-dark(#fbe7e4, #43211f);
+  --lift: 0 1px 2px light-dark(rgb(20 40 60 / .06), rgb(0 0 0 / .3)),
+          0 2px 10px light-dark(rgb(20 40 60 / .05), rgb(0 0 0 / .2)),
+          inset 0 1px 0 light-dark(#ffffff, rgb(255 255 255 / .07));
+}
+.stMainBlockContainer { max-width: 1080px; padding-top: 5.5rem; padding-bottom: 5rem; }
+h1 { letter-spacing: -.02em; }
+h2, h3 { letter-spacing: -.01em; }
+
+/* Buttons: light from above, soft tinted shadow, instant press */
+.stButton button, .stFormSubmitButton button, .stDownloadButton button {
+  min-height: 44px; padding: 8px 20px; border-radius: 22px; text-align: left;
+  transition: transform .35s cubic-bezier(.2, .9, .3, 1.15), filter .2s ease;
+}
+button[kind^="primary"]:not(:disabled) {
+  font-weight: 600;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / .14), rgb(255 255 255 / 0) 60%);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 -1px 0 rgb(0 0 0 / .12),
+              0 1px 2px rgb(0 0 0 / .14), 0 6px 16px -4px rgb(27 117 188 / .5);
+}
+.stButton button:hover:not(:disabled), .stFormSubmitButton button:hover:not(:disabled) { filter: brightness(1.06); }
+.stButton button:active:not(:disabled), .stFormSubmitButton button:active:not(:disabled) {
+  transform: scale(.97); transition-duration: .08s;
+}
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.lead { color: var(--ink-2); font-size: 17px; line-height: 1.45; max-width: 62ch; margin: -6px 0 10px; }
+.card { background: var(--surface); border-radius: 20px; box-shadow: var(--lift); padding: 24px; margin: 2px; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; line-height: 1.45; }
+.tag {
+  display: inline-block; padding: 3px 10px; margin: 0 6px 6px 0; border-radius: 14px;
+  font-size: 13px; line-height: 1.4; background: var(--accent-soft); color: var(--accent);
+}
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.bad { background: var(--bad-soft); color: var(--bad); }
+
+/* Build progress */
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { display: grid; grid-template-columns: 28px 1fr; gap: 14px; padding: 0 0 22px; margin: 0; position: relative; }
+.steps li:last-child { padding-bottom: 0; }
+.steps li:not(:last-child)::before {
+  content: ""; position: absolute; left: 13px; top: 32px; bottom: 4px;
+  width: 2px; border-radius: 2px; background: var(--line);
+}
+.steps li.done:not(:last-child)::before { background: var(--ok); }
+.dot {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 13px; font-weight: 600; background: var(--line); color: var(--ink-2);
+}
+.done .dot { background: var(--ok-soft); color: var(--ok); }
+.failed .dot { background: var(--bad-soft); color: var(--bad); }
+.now .dot { background: var(--accent-soft); color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+.steps b { display: block; font-weight: 600; line-height: 28px; }
+.steps .wait b { font-weight: 400; color: var(--ink-2); }
+.steps .tag:first-of-type { margin-top: 8px; }
+
+/* Score on a 0-100 scale: the band is the interval, the bar is the score */
+.score { display: grid; grid-template-columns: minmax(150px, 210px) 1fr; gap: 8px 28px; align-items: center; }
+.score + .score { margin-top: 24px; }
+.num { font-size: 52px; line-height: 1.1; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.num.sub { font-size: 30px; color: var(--ink-2); }
+.scale { position: relative; height: 28px; border-radius: 8px; background: light-dark(#e9eef3, #0c141d); }
+.scale i { position: absolute; top: 0; bottom: 0; border-radius: 8px; background: light-dark(#b9d7ef, #1f4a6e); }
+.scale u { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; border-radius: 4px; background: var(--accent); }
+.scale.sub i { background: light-dark(#cfd8e0, #2c3a48); }
+.scale.sub u { background: var(--ink-2); }
+.ends { display: flex; justify-content: space-between; margin-top: 8px; }
+
+/* Rows that open */
+.rows { background: var(--surface); border-radius: 20px; box-shadow: var(--lift); overflow: hidden; margin: 2px; }
+.rows details + details { border-top: 1px solid var(--line); }
+.rows summary {
+  font-size: 15px; line-height: 1.45;
+  list-style: none; cursor: pointer; min-height: 56px; padding: 12px 20px;
+  display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center;
+}
+.rows summary::-webkit-details-marker { display: none; }
+.rows summary:hover { background: light-dark(#f3f7fa, #19242f); }
+.rows summary:focus-visible { outline-offset: -3px; border-radius: 18px; }
+.rows summary .tag { margin: 0; justify-self: start; }
+.rows .body { padding: 12px 20px 20px 98px; }
+.rows dl { display: grid; grid-template-columns: 120px 1fr; gap: 8px 16px; margin: 0; padding: 0; font-size: 15px; line-height: 1.45; }
+.rows dt { color: var(--ink-2); font-weight: 400; margin: 0; }
+.rows dd { margin: 0; overflow-wrap: anywhere; }
+
+.card:has(table) { overflow-x: auto; padding: 12px 24px; }
+table.plain { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.45; margin: 0; }
+table.plain th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 13px; }
+table.plain th, table.plain td { border: 0; border-bottom: 1px solid var(--line); padding: 12px 18px 12px 0; vertical-align: top; }
+table.plain tr:last-child td { border-bottom: 0; }
+table.plain .tag { margin: 0; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .score { grid-template-columns: 1fr; }
+  .rows summary { grid-template-columns: 1fr; gap: 6px; }
+  .rows .body { padding-left: 20px; }
+  .rows dl { grid-template-columns: 1fr; gap: 2px; }
+  .rows dd { margin-bottom: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now .dot { animation: none; }
+  .stButton button { transition: none; }
+  .stButton button:active:not(:disabled) { transform: none; }
+}
+
+/* Selected segment and tab: readable text in both themes (Streamlit uses the darker button blue) */
+[data-testid^="stBaseButton-segmented_control"] { min-height: 40px; padding: 0 16px; }
+[data-testid="stBaseButton-segmented_controlActive"] {
+  background: var(--accent-soft) !important; border-color: var(--accent) !important;
+  color: var(--accent) !important; font-weight: 600;
+}
+.stTabs [aria-selected="true"], .stTabs [aria-selected="true"] * { color: var(--accent) !important; }
+.stTabs [role="tab"] { min-height: 44px; }

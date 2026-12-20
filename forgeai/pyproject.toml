@@ -23,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.4"]
-ui = ["streamlit>=1.36"]
+ui = ["streamlit>=1.52"]
 
 [project.scripts]
 forge = "forge.cli:app"
