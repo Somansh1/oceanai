@@ -575,7 +575,7 @@ with tab_factory:
     )
     docs_input = st.text_input(
         "Document Folder Path", value=current_preset["docs"]
-    )
+    ).strip().strip('"')  # Explorer's "Copy as path" adds quotes
 
     fcol1, fcol2, fcol3, fcol4 = st.columns(4)
     with fcol1:
