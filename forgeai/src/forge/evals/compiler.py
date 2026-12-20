@@ -142,7 +142,7 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
             if n_ans >= n_answerable:
                 break
             prompt, sha = harness.prompts.render(
-                "05_eval_answerable", chunk_id=chunk.id, chunk_text=chunk.text[:2200])
+                "05_eval_answerable", chunk_id=chunk.id, chunk_text=chunk.shown()[:2200])
             already = "\n".join(f"- {q}" for q in dedup.seen[-10:])
             prompt += f"\n\nRequired archetype this time: {archetypes[j % len(archetypes)]}"
             if already:
@@ -169,7 +169,7 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         if n_num >= n_num_target:
             break
         prompt, sha = harness.prompts.render(
-            "07_eval_edge", chunk_a_id=chunk.id, chunk_a_text=chunk.text[:2200],
+            "07_eval_edge", chunk_a_id=chunk.id, chunk_a_text=chunk.shown()[:2200],
             chunk_b_id="(none)", chunk_b_text="(none)")
         already = "\n".join(f"- {q}" for q in dedup.seen[-8:])
         prompt += "\n\nRequired mode this time: numeric"
@@ -211,8 +211,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         if n_cross >= max(2, n_edge // 3):
             break
         prompt, sha = harness.prompts.render(
-            "07_eval_edge", chunk_a_id=a.id, chunk_a_text=a.text[:1500],
-            chunk_b_id=b.id, chunk_b_text=b.text[:1500])
+            "07_eval_edge", chunk_a_id=a.id, chunk_a_text=a.shown()[:1500],
+            chunk_b_id=b.id, chunk_b_text=b.shown()[:1500])
         prompt += "\n\nRequired mode this time: cross_doc (must require combining facts from BOTH Chunk A and Chunk B)"
         d = _draft(harness, EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha)
         if d is None or not d.question or not dedup.accept(d.question):
@@ -237,7 +237,7 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         if n_amb >= n_amb_target:
             break
         prompt, sha = harness.prompts.render(
-            "07_eval_edge", chunk_a_id=chunk.id, chunk_a_text=chunk.text[:1500],
+            "07_eval_edge", chunk_a_id=chunk.id, chunk_a_text=chunk.shown()[:1500],
             chunk_b_id="(none)", chunk_b_text="(none)")
         already = "\n".join(f"- {q}" for q in dedup.seen[-8:])
         prompt += "\n\nRequired mode this time: ambiguous"
@@ -328,7 +328,7 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         refill_attempts += 1
         chunk = all_chunks[refill_attempts % len(all_chunks)]
         prompt, sha = harness.prompts.render(
-            "05_eval_answerable", chunk_id=chunk.id, chunk_text=chunk.text[:2200])
+            "05_eval_answerable", chunk_id=chunk.id, chunk_text=chunk.shown()[:2200])
         already = "\n".join(f"- {q}" for q in dedup.seen[-12:])
         prompt += "\n\nRequired archetype this time: lookup"
         if already:

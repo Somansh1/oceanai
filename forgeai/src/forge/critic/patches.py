@@ -5,6 +5,7 @@ visible diff in the system prompt's history. Regeneration is never the fix.
 """
 from __future__ import annotations
 
+from collections import Counter
 from typing import Callable
 
 from ..evaltypes import FailureClass
@@ -80,11 +81,13 @@ def patch_contract(defn: AgentDefinition) -> str:
 
 def select_prompt_defect_patch(defn: AgentDefinition, failing_results: list) -> PatchFn:
     """Pick the specific prompt patch matching the observed defect telemetry."""
-    if any(getattr(r, "parse_failed", False) for r in failing_results):
-        return patch_contract
-    if any(getattr(r, "cited_valid", True) is False for r in failing_results):
-        return patch_grounding
-    return patch_completeness
+    # the commonest defect wins: one broken-JSON case must not outrank eight citation errors
+    votes = Counter(
+        patch_contract if getattr(r, "parse_failed", False)
+        else patch_grounding if getattr(r, "cited_valid", True) is False
+        else patch_completeness
+        for r in failing_results)
+    return votes.most_common(1)[0][0] if votes else patch_completeness
 
 
 PATCH_LIBRARY: dict[FailureClass, PatchFn] = {

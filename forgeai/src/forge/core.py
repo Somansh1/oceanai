@@ -53,6 +53,11 @@ class Chunk(BaseModel):
     provenance: Provenance
     model_used: str | None = None  # if the chunk content was model-derived
 
+    def shown(self) -> str:
+        """Text as prompts see it. "Payment is due in 30 days" means nothing in a folder
+        of five suppliers unless the reader knows whose document it is."""
+        return f"(from {self.provenance.source_path.replace(chr(92), '/').rsplit('/', 1)[-1]})\n{self.text}"
+
     def tokenish(self) -> int:
         """Rough token estimate for budget metering (~4 chars/token)."""
         return max(1, len(self.text) // 4)

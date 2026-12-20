@@ -113,7 +113,7 @@ def judge_case(harness: Harness, index: HybridIndex, case: EvalCase,
             for tc in (resp.tool_calls or []) if tc.get("result")
         )
         evidence_ctx = "\n\n---\n\n".join(
-            [c.text[:2000] for c in cited_chunks] + ([tool_ctx] if tool_ctx else [])
+            [c.shown()[:2000] for c in cited_chunks] + ([tool_ctx] if tool_ctx else [])
         )
         if not cited_valid or not evidence_ctx.strip():
             grounded = False
@@ -121,7 +121,7 @@ def judge_case(harness: Harness, index: HybridIndex, case: EvalCase,
             gp, gsha = harness.prompts.render(
                 "08_fact_match",
                 fact=f"For the question '{case.question}', the answer is: {resp.answer[:1200]}",
-                excerpt=evidence_ctx[:3000],
+                excerpt=evidence_ctx[:8000],
             )
             grounded = harness.yes_no(gp, stage="judge_grounded", prompt_sha=gsha)
 
@@ -133,7 +133,7 @@ def judge_case(harness: Harness, index: HybridIndex, case: EvalCase,
         else:
             cited_chunks = [index.get_chunk(c) for c in resp.citations if index.get_chunk(c)]
             if cited_chunks and all(c in all_ids for c in resp.citations):
-                ctx = "\n\n---\n\n".join(c.text[:2500] for c in cited_chunks)
+                ctx = "\n\n---\n\n".join(c.shown()[:2500] for c in cited_chunks)
                 all_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", resp.answer)
                                  if len(s.strip()) > 25][:4]
                 neg = re.compile(

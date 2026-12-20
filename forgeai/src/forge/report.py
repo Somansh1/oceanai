@@ -61,6 +61,9 @@ def build_report(run_dir: Path) -> str:
         L.append(f"**Groundability overrides: {len(overrides)}** — the guard model disputed "
                  "verified evidence; code overruled, disagreement retained above.")
         L.append("")
+    if req.get("must_refuse_topics"):
+        L.append("The agent will refuse: " + "; ".join(req["must_refuse_topics"]) + ".")
+        L.append("")
     if req.get("assumptions"):
         L.append(f"Auto-resolved assumptions: {len(req['assumptions'])} "
                  "(each logged in requirements.json).")

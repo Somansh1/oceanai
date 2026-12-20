@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path, PureWindowsPath
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..llm import Harness, _extract_json
 from ..retrieve import HybridIndex
@@ -95,6 +95,7 @@ def run_tool_loop(harness: Harness, definition: AgentDefinition,
     attachments_text = "\n".join(attachments)
     transcript = ""
     calls: list[dict] = []
+    asked: list[tuple[str, dict]] = []
     for _ in range(max_calls):
         # ask only for a tool request or a final answer
         prompt = (
@@ -102,7 +103,7 @@ def run_tool_loop(harness: Harness, definition: AgentDefinition,
             "Choose exactly one:\n"
             "  TOOL: {\"tool\": ..., \"args\": {...}}   (request one tool call)\n"
             "  FINAL_SNIPPET: <brief answer given the context, or leave empty>\n\n"
-            "Question: " + question + "\n\nRetrieved context:\n" + context[:4000] +
+            "Question: " + question + "\n\nRetrieved context:\n" + context[:8000] +
             ("\n\nTool results so far:\n" + transcript[-2000:] if transcript else "")
         )
         out = harness.ask_text(prompt, stage="tool_loop", temperature=0.1)
@@ -117,6 +118,9 @@ def run_tool_loop(harness: Harness, definition: AgentDefinition,
                     calls.append({"tool": tool_name, "ok": False, "error": "not attached"})
                     continue
                 args = dict(req.get("args", {}) or {})
+                if (tool_name, args) in asked:
+                    break  # same call again: the answer will not change
+                asked.append((tool_name, dict(args)))
                 if tool.name == "csv_lookup" and allowed_csv_files:
                     resolved = _resolve_bound_csv(
                         str(args.get("file", "")), allowed_csv_files, run_dir=run_dir
@@ -180,6 +184,12 @@ class ContractAnswer(BaseModel):
     citations: list[str] = Field(default_factory=list)
     confidence: float | None = None
 
+    @field_validator("citations")
+    @classmethod
+    def _bare_ids(cls, v: list[str]) -> list[str]:
+        """Context labels chunks "[d01#c002]", so models copy the brackets. Keep the id."""
+        return list(dict.fromkeys(i for c in v for i in (re.findall(r"d\d+#c\d+", c) or [c])))
+
 
 class ForgeAgent:
     """Loads ANY definition. Retrieval params, tools, prompt all come from data."""
@@ -229,14 +239,14 @@ class ForgeAgent:
 
         retrieved_ids = [cid for cid, _ in hits]
         context = "\n\n---\n\n".join(
-            f"[{cid}] {self.index.get_chunk(cid).text}" for cid in retrieved_ids
+            f"[{cid}] {self.index.get_chunk(cid).shown()}" for cid in retrieved_ids
             if self.index.get_chunk(cid))
         tool_snippet, tool_calls = (None, [])
         if self.definition.tools:
             tool_snippet, tool_calls = run_tool_loop(self.harness, self.definition,
                                                      question, context, run_dir=self.run_dir)
         user_msg = (
-            f"Context chunks:\n{context[:6000]}\n\n"
+            f"Context chunks:\n{context[:12000]}\n\n"
             + (f"Tool evidence:\n{tool_snippet}\n\n" if tool_snippet else "")
             + f"Question: {question}\n\n"
             "Respond ONLY as JSON: {\"answer\": str, \"refused\": bool, \"citations\": [chunk ids], \"confidence\": 0..1}"

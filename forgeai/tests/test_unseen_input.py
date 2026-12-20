@@ -14,11 +14,11 @@ from forge.evals import compiler
 from forge.generate.generator import ToolDecision, _hinted_tools, _tool_selection
 from forge.ingest import chunk_document
 from forge.intake import interviewer
-from forge.intake.groundability import _tool_backed
+from forge.intake.groundability import _probe_topic, _tool_backed
 from forge.judge.judge import _deterministic_fact_match, _numbers_in, _numeric_ok
 from forge.llm import Harness, OllamaBackend, StructuredGenError
 from forge.retrieve import HybridIndex
-from forge.runner.engine import run_tool_loop
+from forge.runner.engine import ContractAnswer, run_tool_loop
 from forge.spec import AgentDefinition, RequirementsDoc, ToolBinding
 from forge.tools import REGISTRY
 
@@ -146,3 +146,34 @@ def test_index_accepts_any_embedding_width_and_survives_reopen(tmp_path):
     again = HybridIndex(tmp_path / "w.sqlite")
     assert again.query("zzz", vector=[0.1] * 384) == [("d01#c000", pytest.approx(1 / 61))]
     again.close()
+
+
+def test_citations_are_normalised_to_bare_ids():
+    got = ContractAnswer(citations=["[d03#c000]", "d03#c000", "[d01#c001 | a.pdf], d01#c002", "junk"])
+    assert got.citations == ["d03#c000", "d01#c001", "d01#c002", "junk"]
+
+
+def test_commonest_prompt_defect_picks_the_patch():
+    from forge.critic.patches import patch_contract, patch_grounding, select_prompt_defect_patch
+    from forge.evaltypes import CaseResult
+    cite = CaseResult(case_id="a", refused=False, answer="", cited_valid=False)
+    parse = CaseResult(case_id="b", refused=False, answer="", cited_valid=False, parse_failed=True)
+    defn = AgentDefinition(name="a", system_prompt="", requirements_digest="")
+    assert select_prompt_defect_patch(defn, [parse, cite, cite]) is patch_grounding
+    assert select_prompt_defect_patch(defn, [parse]) is patch_contract
+
+
+def test_computed_topic_needs_calculator_and_document_evidence(tmp_path):
+    class Doubter(Harness):
+        def ask_json(self, schema, prompt, **kw):
+            return schema(evidence_found=False)
+    idx = HybridIndex(tmp_path / "g.sqlite")
+    idx.add_chunks([Chunk(id="d01#c000", text="Freight charge is USD 45 per order, whatever it costs.",
+                          kind=ChunkKind.PARAGRAPH,
+                          provenance=Provenance(doc_id="d01", source_path="x\\terms.md", loader="md"))])
+    h = Doubter(OllamaBackend(host="http://127.0.0.1:9"))
+    assert _probe_topic(h, idx, "Order freight cost including handling", can_compute=True).status == "supported"
+    assert _probe_topic(h, idx, "Order freight cost including handling").status == "unsupported"
+    assert _probe_topic(h, idx, "Salary cost", can_compute=True).status == "unsupported"
+    assert idx.get_chunk("d01#c000").shown().startswith("(from terms.md)\n")
+    idx.close()

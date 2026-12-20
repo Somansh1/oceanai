@@ -113,14 +113,16 @@ class OllamaBackend:
         raise last_exc
 
     def generate(self, prompt: str, system: str | None = None, temperature: float = 0.2,
-                 max_tokens: int = 2048) -> tuple[str, dict]:
+                 max_tokens: int = 2048, schema: dict | None = None) -> tuple[str, dict]:
         payload: dict = {
-            "model": self.model, "prompt": prompt, "stream": False,
+            "model": self.model, "prompt": prompt, "stream": False, "keep_alive": "2h",
             "options": {"temperature": temperature, "num_predict": max_tokens, "seed": 42,
                         "num_ctx": 8192},
         }
         if system:
             payload["system"] = system
+        if schema:
+            payload["format"] = schema  # constrained decoding: invalid JSON cannot be sampled
         data = self._post_with_retry("/api/generate", payload)
         return data.get("response", ""), {
             "prompt_eval_count": data.get("prompt_eval_count", 0),
@@ -134,7 +136,8 @@ class OllamaBackend:
             if key in self._embed_cache:
                 vectors.append(self._embed_cache[key])
                 continue
-            data = self._post_with_retry("/api/embeddings", {"model": self.embed_model, "prompt": key})
+            data = self._post_with_retry("/api/embeddings", {
+                "model": self.embed_model, "prompt": key, "keep_alive": "2h"})
             vec = data["embedding"]
             self._embed_cache[key] = vec
             vectors.append(vec)
@@ -159,6 +162,15 @@ def _extract_json(text: str) -> str:
     if start != -1 and end > start:
         return text[start : end + 1]
     return text
+
+
+def _strict_schema(model: Type[BaseModel]) -> dict:
+    """Every field required, or constrained decoding may skip the ones with defaults."""
+    schema = model.model_json_schema()
+    for obj in (schema, *schema.get("$defs", {}).values()):
+        if "properties" in obj:
+            obj["required"] = list(obj["properties"])
+    return schema
 
 
 class Harness:
@@ -189,7 +201,8 @@ class Harness:
         last_raw, last_errors = "", ["no response"]
         for _attempt in range(max_repairs + 1):
             t0 = time.time()
-            raw, usage = self.backend.generate(repair_prompt, system=sys_line, temperature=temperature)
+            raw, usage = self.backend.generate(
+                repair_prompt, system=sys_line, temperature=temperature, schema=_strict_schema(schema))
             self._record(stage, prompt_sha, usage, int((time.time() - t0) * 1000))
             last_raw = raw
             candidate = _extract_json(raw)

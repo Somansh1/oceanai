@@ -67,6 +67,11 @@ def _terms_present(terms: list[str], text: str) -> int:
     return count
 
 
+# A computed topic ("order cost including freight") has no sentence that states it.
+# With a calculator attached it is supported once its terms are verified in the documents.
+_COMPUTED = re.compile(r"\b(costs?|fees?|charges?|prices?|totals?|differences?)\b")
+
+
 def _tool_backed(topic: str, attached: list[str]) -> str | None:
     low = topic.lower()
     for tool, kws in _TOOL_TOPICS.items():
@@ -132,7 +137,8 @@ def _ask_verdict(harness: Harness, prompt: str, stage: str, sha: str) -> Evidenc
         return EvidenceVerdict(evidence_found=False, reasoning="model output unusable")
 
 
-def _probe_topic(harness: Harness, index: HybridIndex, topic: str) -> TopicCoverage:
+def _probe_topic(harness: Harness, index: HybridIndex, topic: str,
+                 can_compute: bool = False) -> TopicCoverage:
     qvec = _embed_query(harness, index, topic)
     hits = index.query(topic, vector=qvec, top_k=5)
     # full chunk text — truncating the probe context once hid the very evidence
@@ -177,12 +183,13 @@ def _probe_topic(harness: Harness, index: HybridIndex, topic: str) -> TopicCover
     # retrieved chunk contains the topic's head terms verbatim AND (ideally) a
     # section heading on the topic. Code disposes over a doubled-down opinion.
     # The override is flagged in the artifact — the report shows it, never hides it.
-    if not verdict.evidence_found and corroborated_id and heading_match:
+    computed = can_compute and bool(_COMPUTED.search(topic.lower()))
+    if not verdict.evidence_found and corroborated_id and (heading_match or computed):
         verdict.evidence_found = True
         if corroborated_id not in valid_ids:
             valid_ids.append(corroborated_id)
         notes.append(
-            f"DETERMINISTIC OVERRIDE: model refused twice; section heading + head terms "
+            f"DETERMINISTIC OVERRIDE: model refused twice; {'inputs for the calculator' if computed and not heading_match else 'section heading + head terms'} "
             f"for '{topic}' verified in {corroborated_id}. Marked supported against the "
             "model's judgment — disagreement logged for the report.")
 
@@ -219,7 +226,7 @@ def run_groundability(harness: Harness, index: HybridIndex, req: RequirementsDoc
                 topic=topic, status="supported", evidence_density=0.0,
                 supporting_chunk_ids=[], note=f"supported via attached tool '{tool}' (live data)"))
             continue
-        row = _probe_topic(harness, index, topic)
+        row = _probe_topic(harness, index, topic, can_compute="calculator" in attached)
         rows.append(row)
         if row.status == "unsupported":
             rewriting.append(row)
