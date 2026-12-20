@@ -536,6 +536,7 @@ def regression(
     """Docs changed? Re-run the old eval set, report regressions and recoveries."""
     from .regression import run_regression
 
+    _ready_backend()
     text = run_regression(run_dir, docs)
     console.print(f"[green]regression report written:[/green] {run_dir}/regression/regression.md "
                   f"({len(text)} chars)")

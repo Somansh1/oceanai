@@ -40,8 +40,10 @@ class HybridIndex:
                                            kind=ChunkKind(kind), provenance=prov)
         self.bm25.build([r[0] for r in rows], [r[1] for r in rows])
         if self._vec_ext:
-            n = self.conn.execute("SELECT COUNT(*) FROM vec_chunks").fetchone()[0]
-            self._dense_ready = n > 0
+            built = self.conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'vec_chunks'").fetchone()[0]
+            self._dense_ready = bool(built) and self.conn.execute(
+                "SELECT COUNT(*) FROM vec_chunks").fetchone()[0] > 0
         else:
             n = self.conn.execute("SELECT COUNT(*) FROM vec_fallback").fetchone()[0]
             self._dense_ready = n > 0
@@ -62,11 +64,8 @@ class HybridIndex:
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS chunks (chunk_id TEXT PRIMARY KEY, doc_id TEXT, text TEXT, kind TEXT, meta TEXT)"
         )
-        if self._vec_ext:
-            self.conn.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(chunk_id TEXT PRIMARY KEY, embedding float[768])"
-            )
-        else:
+        # vec_chunks is created in add_chunks: its width is whatever the embedding model returns
+        if not self._vec_ext:
             self.conn.execute("CREATE TABLE IF NOT EXISTS vec_fallback (chunk_id TEXT PRIMARY KEY, embedding TEXT)")
         self.conn.commit()
 

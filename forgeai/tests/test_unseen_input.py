@@ -135,3 +135,14 @@ def test_bad_tool_args_and_bad_drafts_do_not_end_the_run(tmp_path):
     req = RequirementsDoc(brief_verbatim="b", agent_name="a")
     assert compiler.compile_evalset(H(), idx, req) == []
     idx.close()
+
+
+def test_index_accepts_any_embedding_width_and_survives_reopen(tmp_path):
+    chunk = Chunk(id="d01#c000", text="Leave is 24 days.", kind=ChunkKind.PARAGRAPH,
+                  provenance=Provenance(doc_id="d01", source_path="a", loader="md"))
+    idx = HybridIndex(tmp_path / "w.sqlite")
+    idx.add_chunks([chunk], [[0.1] * 384])
+    idx.close()
+    again = HybridIndex(tmp_path / "w.sqlite")
+    assert again.query("zzz", vector=[0.1] * 384) == [("d01#c000", pytest.approx(1 / 61))]
+    again.close()

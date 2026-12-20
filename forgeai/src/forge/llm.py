@@ -72,14 +72,10 @@ class OllamaBackend:
         self._embed_cache: dict[str, list[float]] = {}
 
     def available(self) -> bool:
-        if self._available_cache is not None:
-            return self._available_cache
-        try:
-            ok = requests.get(f"{self.host}/api/tags", timeout=3).status_code == 200
-            self._available_cache = ok
-            return ok
-        except requests.RequestException:
-            return False
+        """Server up AND both models pulled. Only success is cached."""
+        if not self._available_cache:
+            self._available_cache = self.problem() is None
+        return self._available_cache
 
     def problem(self) -> str | None:
         """None when ready, else the exact command that fixes it."""

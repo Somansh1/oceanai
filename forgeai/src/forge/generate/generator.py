@@ -241,4 +241,3 @@ def generate_agent(harness: Harness, req: RequirementsDoc, inventory: str,
         ),
     )
     return definition
-
