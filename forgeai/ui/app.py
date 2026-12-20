@@ -66,12 +66,14 @@ def read_lines(path: Path) -> list[dict]:
 
 
 def agents() -> dict[str, str]:
-    """Run folder -> label. Newest local builds first, then the committed demos."""
+    """Run folder -> label. Tested local builds (newest first), the demos, then untested builds."""
     local = [p.parent for base in (ROOT / "runs", SCRATCH) for p in base.glob("*/definition.json")]
-    local.sort(key=lambda p: (p / "definition.json").stat().st_mtime, reverse=True)
+    local.sort(key=lambda p: ((p / "scorecard.json").exists(),
+                              (p / "definition.json").stat().st_mtime), reverse=True)
+    tested = [p for p in local if (p / "scorecard.json").exists()]
     demos = sorted(p.parent for p in (ROOT / "demos").glob("*/run/definition.json"))
     return {str(p): f"{(read_json(p / 'definition.json') or {}).get('name', 'Agent')}  ·  "
-                    f"{p.relative_to(ROOT).as_posix()}" for p in local + demos}
+                    f"{p.relative_to(ROOT).as_posix()}" for p in tested + demos + local[len(tested):]}
 
 
 def pick_agent() -> Path | None:

@@ -14,6 +14,9 @@
           inset 0 1px 0 light-dark(#ffffff, rgb(255 255 255 / .07));
 }
 .stMainBlockContainer { max-width: 1080px; padding-top: 5.5rem; padding-bottom: 5rem; }
+[data-testid="stBottomBlockContainer"] { max-width: 1080px; margin-inline: auto; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--ink-2) !important; opacity: 1 !important; }
+a[data-testid="stTopNavLink"]:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
 h1 { letter-spacing: -.02em; }
 h2, h3 { letter-spacing: -.01em; }
 
