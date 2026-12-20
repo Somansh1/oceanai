@@ -15,7 +15,9 @@ from ..retrieve import HybridIndex
 from ..runner.engine import AgentResponse
 from .stats import wilson_interval
 
-_NUM = re.compile(r"-?\d+(?:[.,]\d+)?")
+# thousands groups first ("18,500" is 18500, not 18.5); "-" is a sign only when it
+# does not follow a word character, so dates and ranges do not become negatives
+_NUM = re.compile(r"(?:(?<!\w)-)?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?!\d)")
 
 # refused-in-substance: the answer states the information is absent rather
 # than setting refused=true. Deterministic phrase check — no model opinion.
@@ -34,7 +36,8 @@ def _soft_refusal(answer: str) -> bool:
 
 
 def _numbers_in(text: str) -> list[float]:
-    return [float(m.replace(",", ".")) for m in _NUM.findall(text or "")]
+    return [float(m.replace(",", "") if re.search(r",\d{3}(?!\d)", m) else m.replace(",", "."))
+            for m in _NUM.findall(text or "")]
 
 
 _CONTENT_TOKENS = re.compile(r"[a-z]{3,}")

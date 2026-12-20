@@ -11,7 +11,7 @@ import re
 
 from pydantic import BaseModel, Field
 
-from ..llm import Harness
+from ..llm import Harness, StructuredGenError
 from ..retrieve import HybridIndex
 from ..spec import GroundabilityMap, RequirementsDoc, TopicCoverage
 
@@ -38,16 +38,14 @@ _SYNONYM_CLASSES = [
     {"tug", "tugs", "towage"},
 ]
 
-# Tool capability map: tools extend groundability. Live-data topics have no
-# document evidence by design — open_meteo supplies them.
+# Only LIVE-DATA tools extend groundability: their topics have no document evidence
+# by design. calculator/csv_lookup work on document content, so those topics must
+# still pass the evidence probe (CSV rows are indexed as chunks too).
 _TOOL_TOPICS = {
     "open_meteo": ["weather", "wind", "swell", "sea condition", "forecast",
                    "wave", "sea state", "current condition"],
     "now": ["current date", "today", "how many days", "next vessel",
             "upcoming", "relative"],
-    "calculator": ["cost", "fee", "charge", "price", "total", "demurrage",
-                   "difference", "compute", "arithmetic"],
-    "csv_lookup": ["schedule", "berth", "vessel", "imo", "lookup", "price list"],
 }
 
 
@@ -126,6 +124,14 @@ def _embed_query(harness: Harness, index: HybridIndex, text: str) -> list[float]
         return None
 
 
+def _ask_verdict(harness: Harness, prompt: str, stage: str, sha: str) -> EvidenceVerdict:
+    """Unusable model output counts as 'no evidence' — the guard fails closed."""
+    try:
+        return harness.ask_json(EvidenceVerdict, prompt, stage=stage, prompt_sha=sha)
+    except StructuredGenError:
+        return EvidenceVerdict(evidence_found=False, reasoning="model output unusable")
+
+
 def _probe_topic(harness: Harness, index: HybridIndex, topic: str) -> TopicCoverage:
     qvec = _embed_query(harness, index, topic)
     hits = index.query(topic, vector=qvec, top_k=5)
@@ -136,7 +142,7 @@ def _probe_topic(harness: Harness, index: HybridIndex, topic: str) -> TopicCover
     )
     prompt, sha = harness.prompts.render(
         "03_groundability_topics", topic=topic, chunks=retrieved_text or "(no chunks retrieved)")
-    verdict = harness.ask_json(EvidenceVerdict, prompt, stage="groundability", prompt_sha=sha)
+    verdict = _ask_verdict(harness, prompt, "groundability", sha)
 
     notes: list[str] = []
     corroborated_id: str | None = None
@@ -158,8 +164,7 @@ def _probe_topic(harness: Harness, index: HybridIndex, topic: str) -> TopicCover
                 "that answer real questions about the topic? Answer with the same JSON schema."
                 "\n\n" + (retrieved_text or "")
             )
-            verdict = harness.ask_json(EvidenceVerdict, re_prompt, stage="groundability_reask",
-                                       prompt_sha=sha)
+            verdict = _ask_verdict(harness, re_prompt, "groundability_reask", sha)
             if verdict.evidence_found and cid not in verdict.matched_chunk_ids:
                 verdict.matched_chunk_ids.append(cid)
 

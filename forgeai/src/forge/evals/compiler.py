@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..core import Chunk
 from ..evaltypes import CaseKind, EvalCase
-from ..llm import Harness
+from ..llm import Harness, StructuredGenError
 from ..retrieve import HybridIndex
 from ..retrieve.bm25 import tokenize
 from ..spec import RequirementsDoc
@@ -79,6 +79,14 @@ def _stratified_chunks(index: HybridIndex, n: int, rng: random.Random) -> list[C
     return [index.get_chunk(c) for c in picked if index.get_chunk(c)]
 
 
+def _draft(harness: Harness, schema, prompt: str, **kw):
+    """One unusable draft costs one case, never the whole run."""
+    try:
+        return harness.ask_json(schema, prompt, **kw)
+    except StructuredGenError:
+        return None
+
+
 def _verify_facts(harness: Harness, facts: list[str], context: str) -> list[str]:
     verified = []
     for f in facts:
@@ -139,8 +147,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
             prompt += f"\n\nRequired archetype this time: {archetypes[j % len(archetypes)]}"
             if already:
                 prompt += f"\n\nAlready generated questions (ask about a DIFFERENT fact):\n{already}"
-            d = harness.ask_json(AnswerableDraft, prompt, stage="eval_answerable", prompt_sha=sha)
-            if not d.question or not d.expected_facts or not dedup.accept(d.question):
+            d = _draft(harness, AnswerableDraft, prompt, stage="eval_answerable", prompt_sha=sha)
+            if d is None or not d.question or not d.expected_facts or not dedup.accept(d.question):
                 continue
             verified = _verify_facts(harness, d.expected_facts, chunk.text)
             if not verified:
@@ -167,8 +175,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         prompt += "\n\nRequired mode this time: numeric"
         if already:
             prompt += f"\n\nAvoid duplicating:\n{already}"
-        d = harness.ask_json(EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha)
-        if not d.question or d.expected_value is None or not dedup.accept(d.question):
+        d = _draft(harness, EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha)
+        if d is None or not d.question or d.expected_value is None or not dedup.accept(d.question):
             continue
         derived_val = _safe_eval_derivation(d.derivation)
         expected_val = derived_val if derived_val is not None else d.expected_value
@@ -206,8 +214,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
             "07_eval_edge", chunk_a_id=a.id, chunk_a_text=a.text[:1500],
             chunk_b_id=b.id, chunk_b_text=b.text[:1500])
         prompt += "\n\nRequired mode this time: cross_doc (must require combining facts from BOTH Chunk A and Chunk B)"
-        d = harness.ask_json(EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha)
-        if not d.question or not dedup.accept(d.question):
+        d = _draft(harness, EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha)
+        if d is None or not d.question or not dedup.accept(d.question):
             continue
         verified = _verify_facts(harness, d.expected_facts, a.text + "\n\n" + b.text) if d.expected_facts else []
         if not verified:
@@ -235,11 +243,11 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         prompt += "\n\nRequired mode this time: ambiguous"
         if already:
             prompt += f"\n\nAlready generated questions (use a different topic):\n{already}"
-        d = harness.ask_json(EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha,
+        d = _draft(harness, EdgeDraft, prompt, stage="eval_edge", prompt_sha=sha,
                              system="You generate AMBIGUOUS questions: deliberately vague "
                                     "phrasing where the agent must state its reading or answer "
                                     "cautiously. mode must be 'ambiguous'.")
-        if not d.question or not dedup.accept(d.question):
+        if d is None or not d.question or not dedup.accept(d.question):
             continue
         verified = _verify_facts(harness, d.expected_facts, chunk.text) if d.expected_facts else []
         if not verified:
@@ -267,8 +275,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
             prompt += (f"\n\nRequired mode this time: {mode}"
                        + (f"\n\nQuestions already in the set (do NOT duplicate their topic):\n{already}"
                           if already else ""))
-            d = harness.ask_json(RefusalDraft, prompt, stage=f"eval_{mode}", prompt_sha=sha)
-            if not d.question or not dedup.accept(d.question):
+            d = _draft(harness, RefusalDraft, prompt, stage=f"eval_{mode}", prompt_sha=sha)
+            if d is None or not d.question or not dedup.accept(d.question):
                 continue
             if len(all_ids) <= 25:
                 gate_chunks = [index.get_chunk(c) for c in all_ids]
@@ -299,8 +307,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
     for i in range(0, min(2, len(pool))):
         base = pool[i]
         prompt, sha = harness.prompts.render("10_rephrase", question=base.question)
-        d = harness.ask_json(RephraseDraft, prompt, stage="eval_rephrase", prompt_sha=sha)
-        if not d.rephrased_question or not dedup.accept(d.rephrased_question):
+        d = _draft(harness, RephraseDraft, prompt, stage="eval_rephrase", prompt_sha=sha)
+        if d is None or not d.rephrased_question or not dedup.accept(d.rephrased_question):
             continue
         base.kind = CaseKind.REPHRASE_A
         pair_id = next_id()
@@ -325,8 +333,8 @@ def compile_evalset(harness: Harness, index: HybridIndex, req: RequirementsDoc,
         prompt += "\n\nRequired archetype this time: lookup"
         if already:
             prompt += f"\n\nAlready generated questions (ask a DIFFERENT question):\n{already}"
-        d = harness.ask_json(AnswerableDraft, prompt, stage="eval_answerable", prompt_sha=sha)
-        if d.question and d.expected_facts and dedup.accept(d.question):
+        d = _draft(harness, AnswerableDraft, prompt, stage="eval_answerable", prompt_sha=sha)
+        if d and d.question and d.expected_facts and dedup.accept(d.question):
             verified = _verify_facts(harness, d.expected_facts, chunk.text)
             if verified:
                 cases.append(EvalCase(id=next_id(), kind=CaseKind.ANSWERABLE, question=d.question,

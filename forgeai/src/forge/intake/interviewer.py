@@ -11,7 +11,7 @@ import re
 from pydantic import BaseModel, Field
 
 from ..core import Chunk, DocumentMeta
-from ..llm import Harness
+from ..llm import Harness, StructuredGenError
 from ..spec import Assumption
 
 
@@ -59,7 +59,10 @@ def run_interview(harness: Harness, brief: str, inventory: str, *,
                   auto: bool = True) -> tuple[list[Assumption], list[str]]:
     """Returns (assumptions, interactive_answers). In --auto the second is empty."""
     prompt, sha = harness.prompts.render("01_intake_questions", brief=brief, doc_inventory=inventory)
-    qs = harness.ask_json(QuestionSet, prompt, stage="interview", prompt_sha=sha)
+    try:
+        qs = harness.ask_json(QuestionSet, prompt, stage="interview", prompt_sha=sha)
+    except StructuredGenError:
+        qs = QuestionSet()  # questions are optional; never kill an unattended run over them
     assumptions: list[Assumption] = []
     answers: list[str] = []
     for q in qs.questions[:5]:
@@ -69,7 +72,7 @@ def run_interview(harness: Harness, brief: str, inventory: str, *,
                 assumed_answer=q.suggested_default, basis="conservative default (--auto)",
             ))
         else:
-            print(f"\n[{q.decision_resolved}] {q.question}")
+            print(f"\n[{q.decision_resolves}] {q.question}")
             print(f"  (suggested default: {q.suggested_default})")
             ans = input("answer (enter = default): ").strip() or q.suggested_default
             answers.append(f"Q: {q.question}\nA: {ans}")

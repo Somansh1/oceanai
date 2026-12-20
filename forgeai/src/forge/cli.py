@@ -1,4 +1,4 @@
-"""forge CLI. Day-1 surface: ingest. The factory grows here: run, chat, report, regression."""
+"""forge CLI: run, build, evaluate, optimize, report, chat, regression, ingest."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,16 @@ from .evaltypes import CostLedger, IterationScorecard, RunManifest
 from .ingest import SUPPORTED, chunk_document
 from .llm import Harness, OllamaBackend
 from .retrieve import HybridIndex
+
+
+def _ready_backend() -> OllamaBackend:
+    """Stop before any work, with the fixing command, when the model cannot answer."""
+    backend = OllamaBackend()
+    problem = backend.problem()
+    if problem:
+        console.print(f"[red]{problem}[/red]")
+        raise typer.Exit(3)
+    return backend
 
 
 def _load_ledger(run_dir: Path) -> CostLedger:
@@ -66,34 +76,14 @@ def ingest(
         raise typer.Exit(2)
     out.mkdir(parents=True, exist_ok=True)
 
-    files = sorted(p for p in docs.rglob("*") if p.is_file())
-    usable = [p for p in files if p.suffix.lower() in SUPPORTED]
-    skipped = [p for p in files if p.suffix.lower() not in SUPPORTED]
-
     backend = OllamaBackend()
     dense = backend.available()
     degraded: list[str] = []
     if not dense:
         degraded.append("dense retrieval unavailable (ollama down) — BM25-only index")
 
-    all_chunks: list[Chunk] = []
-    metas: list[DocumentMeta] = []
-    quarantined: list[QuarantineRecord] = []
-
-    with console.status("[bold]ingesting…") as status:
-        for i, path in enumerate(usable, 1):
-            status.update(f"ingesting {path.name} ({i}/{len(usable)})")
-            doc_id = f"d{i:02d}"
-            try:
-                chunks, meta = chunk_document(path, doc_id, chunk_size, overlap)
-                all_chunks.extend(chunks)
-                metas.append(meta)
-            except Exception as exc:  # quarantine, never crash
-                quarantined.append(QuarantineRecord(
-                    source_path=str(path), attempted_loader=path.suffix.lower(),
-                    error=f"{type(exc).__name__}: {exc}",
-                    quarantined_at=datetime.now(timezone.utc).isoformat(),
-                ))
+    with console.status("[bold]ingesting…"):
+        all_chunks, metas, quarantined = _ingest_folder(docs, chunk_size, overlap)
 
     index = HybridIndex(out / "index.sqlite")
     if dense and all_chunks:
@@ -131,10 +121,6 @@ def ingest(
     console.print(table)
     console.print(f"[green]{len(all_chunks)} chunks[/green] indexed "
                   f"({'hybrid dense+sparse' if dense else '[yellow]sparse-only[/yellow]'})")
-    for q in quarantined:
-        console.print(f"[red]quarantined:[/red] {q.source_path} — {q.error}")
-    for p in skipped:
-        console.print(f"[dim]skipped (unsupported): {p.name}[/dim]")
 
 
 @app.command()
@@ -148,7 +134,7 @@ def build(
     overlap: int = 150,
 ) -> Path:
     """The factory stage 1-3: interview -> requirements -> groundability -> definition."""
-    from .generate import derive_retrieval_config, generate_agent, generate_prompt_candidates, tournament
+    from .generate import derive_retrieval_config, generate_agent, generate_prompt_candidates
     from .intake import (build_inventory, interactive_checkpoint, run_groundability,
                          run_interview, synthesize_requirements)
     from .spec import RequirementsDoc, ToolBinding
@@ -158,16 +144,18 @@ def build(
         raise typer.Exit(2)
     if out is None:
         out = Path("runs") / f"run-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    backend = _ready_backend()
     out.mkdir(parents=True, exist_ok=True)
     brief_text = brief.read_text(encoding="utf-8")
 
     # idempotent rebuild: a stale index from a previous build collides with
     # vec0 virtual tables (INSERT OR REPLACE is not honored by sqlite-vec)
-    stale_index = out / "index.sqlite"
-    if stale_index.exists():
-        stale_index.unlink()
+    # ...and a stale eval set would grade the new agent on the previous brief's questions
+    for pattern in ("index.sqlite*", "evalset.jsonl", "results*.jsonl", "scorecard*.json",
+                    "iterations.json", "report.md", "quarantine.json"):
+        for stale in out.glob(pattern):
+            stale.unlink()
 
-    backend = OllamaBackend()
     ledger = CostLedger()
     harness = Harness(backend, ledger=ledger)
     dense = backend.available()
@@ -175,7 +163,13 @@ def build(
 
     with console.status("") as status:
         status.update("[bold cyan]ingesting documents…")
-        all_chunks, metas = _ingest_folder(docs, chunk_size, overlap)
+        all_chunks, metas, quarantined = _ingest_folder(docs, chunk_size, overlap)
+        if not all_chunks:
+            console.print(f"[red]no readable documents in {docs} — nothing to ground an agent on[/red]")
+            raise typer.Exit(2)
+        if quarantined:
+            (out / "quarantine.json").write_text(
+                json.dumps([q.model_dump() for q in quarantined], indent=2), encoding="utf-8")
         index = HybridIndex(out / "index.sqlite")
         if dense and all_chunks:
             status.update("[bold cyan]embedding chunks…")
@@ -225,7 +219,7 @@ def build(
 
         status.update("[bold cyan]generating prompt candidates…")
         candidates = generate_prompt_candidates(harness, req, [ToolBinding(**t) for t in tools.selected])
-        winner, tourney_log = tournament(harness, req, candidates)
+        winner = candidates[0]  # provisional: the tournament runs in `optimize`, once evals exist
 
         status.update("[bold cyan]assembling definition…")
         retrieval = derive_retrieval_config(all_chunks, metas, chunk_size, overlap, dense)
@@ -236,7 +230,7 @@ def build(
     (out / "chunks.jsonl").write_text("\n".join(c.model_dump_json() for c in all_chunks), encoding="utf-8")
     (out / "docmeta.json").write_text(json.dumps([m.model_dump() for m in metas], indent=2), encoding="utf-8")
     (out / "candidates.json").write_text(
-        json.dumps([c.model_dump() for c in candidates] + [{"tournament": tourney_log}], indent=2),
+        json.dumps([c.model_dump() for c in candidates], indent=2),
         encoding="utf-8")
     (out / "ledger.json").write_text(harness.ledger.model_dump_json(indent=2), encoding="utf-8")
     prompt_hashes = {
@@ -276,7 +270,7 @@ def chat(
     definition = AgentDefinition.model_validate_json(
         (run_dir / "definition.json").read_text(encoding="utf-8"))
     index = HybridIndex(run_dir / "index.sqlite")
-    agent = ForgeAgent(Harness(OllamaBackend()), index, definition, run_dir=run_dir)
+    agent = ForgeAgent(Harness(_ready_backend()), index, definition, run_dir=run_dir)
     console.print(f"[bold]{definition.name}[/bold] — type your question, empty line to exit. tools: {[t.name for t in definition.tools]}")
     while True:
         try:
@@ -296,18 +290,26 @@ def chat(
 
 
 def _ingest_folder(docs: Path, chunk_size: int, overlap: int
-                   ) -> tuple[list[Chunk], list[DocumentMeta]]:
-    files = sorted(p for p in docs.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED)
+                   ) -> tuple[list[Chunk], list[DocumentMeta], list[QuarantineRecord]]:
+    """Chunk every file. What cannot be read is quarantined and named, never dropped silently."""
     all_chunks: list[Chunk] = []
     metas: list[DocumentMeta] = []
-    for i, path in enumerate(files, 1):
+    quarantined: list[QuarantineRecord] = []
+    files = [p for p in sorted(docs.rglob("*")) if p.is_file() and not p.name.startswith((".", "~$"))]
+    for path in files:
         try:
-            chunks, meta = chunk_document(path, f"d{i:02d}", chunk_size, overlap)
+            if path.suffix.lower() not in SUPPORTED:
+                raise ValueError(f"unsupported file type (supported: {', '.join(sorted(SUPPORTED))})")
+            chunks, meta = chunk_document(path, f"d{len(metas) + 1:02d}", chunk_size, overlap)
             all_chunks.extend(chunks)
             metas.append(meta)
         except Exception as exc:
+            quarantined.append(QuarantineRecord(
+                source_path=str(path), attempted_loader=path.suffix.lower(),
+                error=f"{type(exc).__name__}: {exc}",
+                quarantined_at=datetime.now(timezone.utc).isoformat()))
             console.print(f"[red]quarantined:[/red] {path.name} — {exc}")
-    return all_chunks, metas
+    return all_chunks, metas, quarantined
 
 
 @app.command()
@@ -332,7 +334,7 @@ def evaluate(
     req = RequirementsDoc.model_validate_json(
         (run_dir / "requirements.json").read_text(encoding="utf-8"))
     index = HybridIndex(run_dir / "index.sqlite")
-    backend = OllamaBackend()
+    backend = _ready_backend()
     harness = Harness(backend, ledger=_load_ledger(run_dir))
     agent = ForgeAgent(harness, index, definition_obj, run_dir=run_dir)
 
@@ -411,7 +413,7 @@ def optimize(
     definition = AgentDefinition.model_validate_json(
         (run_dir / "definition.json").read_text(encoding="utf-8"))
     index = HybridIndex(run_dir / "index.sqlite")
-    harness = Harness(OllamaBackend(), ledger=_load_ledger(run_dir))
+    harness = Harness(_ready_backend(), ledger=_load_ledger(run_dir))
     cases = [EvalCase.model_validate_json(line) for line in
              (run_dir / "evalset.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
 

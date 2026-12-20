@@ -17,6 +17,27 @@ from .loaders import LoadedDoc, load
 _SENT = re.compile(r"(?<=[.!?])\s+")
 
 
+def _split_oversize(text: str, limit: int) -> list[str]:
+    """A PDF page arrives as ONE paragraph. Cut it at line/sentence ends so a page
+    never becomes a single chunk too long for the prompt."""
+    if len(text) <= limit:
+        return [text]
+    parts, buf = [], ""
+    for piece in re.split(r"(?<=[.!?])\s+|\n", text):
+        while len(piece) > limit:  # no sentence end at all: hard cut
+            if buf:
+                parts.append(buf)
+                buf = ""
+            parts.append(piece[:limit])
+            piece = piece[limit:]
+        if buf and len(buf) + len(piece) + 1 > limit:
+            parts.append(buf)
+            buf = piece
+        else:
+            buf = f"{buf}\n{piece}" if buf else piece
+    return parts + [buf] if buf else parts
+
+
 def _merge_paragraphs(paras: list[tuple[str, int | None]], doc_id: str, source: str,
                       loader: str, chunk_size: int, overlap: int) -> list[Chunk]:
     chunks: list[Chunk] = []
@@ -107,13 +128,15 @@ def chunk_document(path: Path, doc_id: str, chunk_size: int = 900, overlap: int 
     if doc.dataframe is not None:
         chunks = _chunks_from_dataframe(doc, doc_id, str(path), doc.kind)
     else:
-        paras = [(p.text, p.page) for p in doc.paragraphs]
+        paras = [(t, p.page) for p in doc.paragraphs for t in _split_oversize(p.text, chunk_size)]
         chunks = _merge_paragraphs(paras, doc_id, str(path), doc.kind, chunk_size, overlap)
         for t in doc.tables:
             chunks.append(Chunk(
                 id=f"{doc_id}#c{len(chunks):03d}", text=t.to_markdown(), kind=ChunkKind.TABLE,
                 provenance=Provenance(doc_id=doc_id, source_path=str(path), loader=doc.kind, page=t.page),
             ))
+    if not chunks:
+        raise ValueError("no extractable text (empty file, or a scanned PDF that needs OCR)")
     meta = DocumentMeta(
         doc_id=doc_id, filename=path.name, source_path=str(path),
         sha256=_file_sha(path), kind=doc.kind, n_chunks=len(chunks),

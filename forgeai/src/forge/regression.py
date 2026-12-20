@@ -33,8 +33,8 @@ def run_regression(run_dir: Path, docs: Path, harness: Harness | None = None) ->
     # rebuild index from the CURRENT docs state
     reg_dir = run_dir / "regression"
     reg_dir.mkdir(exist_ok=True)
-    chunks, metas = _ingest_folder(docs, definition.retrieval.chunk_size,
-                                    definition.retrieval.chunk_overlap)
+    chunks, _, _ = _ingest_folder(docs, definition.retrieval.chunk_size,
+                                  definition.retrieval.chunk_overlap)
     index_path = reg_dir / "index.sqlite"
     if index_path.exists():
         index_path.unlink()

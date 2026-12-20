@@ -9,6 +9,7 @@ Run with:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -228,7 +229,9 @@ def _forge(*args: str) -> subprocess.CompletedProcess:
         check=False,
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # Windows pipes default to cp1252, which cannot print "→"
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=3600,
     )
 
@@ -789,7 +792,10 @@ with tab_runner:
                         agent = ForgeAgent(
                             Harness(OllamaBackend()), index, definition, run_dir=selected_run
                         )
-                        resp = agent.answer(query)
+                        try:
+                            resp = agent.answer(query)
+                        finally:
+                            index.close()  # an open handle blocks a rebuild on Windows
 
                         if resp.refused:
                             st.markdown(

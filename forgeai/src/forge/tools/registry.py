@@ -52,8 +52,9 @@ def _now(args: dict[str, Any]) -> str:
 
 
 def _csv_lookup(args: dict[str, Any]) -> str:
-    import csv as _csv
     from pathlib import Path
+
+    from ..ingest.loaders import read_table
 
     path = Path(str(args.get("file", "")))
     if not path.exists():
@@ -61,17 +62,18 @@ def _csv_lookup(args: dict[str, Any]) -> str:
     column = str(args.get("column", ""))
     value = str(args.get("value", ""))
     try:
-        if path.suffix.lower() == ".xlsx":
-            import pandas as pd
-            df = pd.read_excel(path, dtype=str).fillna("")
-            rows = df.to_dict(orient="records")
-        else:
-            with open(path, newline="", encoding="utf-8") as f:
-                rows = list(_csv.DictReader(f))
+        rows = read_table(path).to_dict(orient="records")
     except Exception as exc:
         return f"error: {exc}"
     if column and value:
-        hits = [r for r in rows if str(r.get(column, "")).strip().lower() == value.lower()]
+        # models guess column casing, and pass "2026-12-08" for "2026-12-08 04:20"
+        names = {str(k).strip().lower(): k for k in (rows[0] if rows else {})}
+        key = names.get(column.strip().lower())
+        if key is None:
+            return f"error: no column '{column}' in {path.name}; columns: {', '.join(map(str, names.values()))}"
+        want = value.strip().lower()
+        hits = ([r for r in rows if str(r[key]).strip().lower() == want]
+                or [r for r in rows if want in str(r[key]).lower()])
     else:
         hits = rows[: int(args.get("limit", 10))]
     if not hits:
@@ -86,13 +88,17 @@ def _open_meteo(args: dict[str, Any]) -> str:
         return "error: missing latitude/longitude"
     marine = bool(args.get("marine", False))
     base = ("https://api.open-meteo.com/v1/forecast" if not marine
-            else "https://marine-api.open-meteo.com/v1/forecast")
-    params = {"latitude": lat, "longitude": lon, "current": "temperature_2m,wind_speed_10m",
-              "timezone": "auto"}
+            else "https://marine-api.open-meteo.com/v1/marine")
+    params = {"latitude": lat, "longitude": lon, "timezone": "auto", "wind_speed_unit": "ms",
+              "current": ("wave_height,wave_period,swell_wave_height" if marine
+                          else "temperature_2m,wind_speed_10m")}
     try:
         r = requests.get(base, params=params, timeout=10)
         r.raise_for_status()
-        return str(r.json().get("current", r.json()))[:1500]
+        data = r.json()
+        units = data.get("current_units", {})
+        return ", ".join(f"{k}={v} {units.get(k, '')}".strip()
+                         for k, v in data.get("current", {}).items() if k != "interval")[:1500]
     except Exception as exc:
         return f"error (network or api): {exc}"
 

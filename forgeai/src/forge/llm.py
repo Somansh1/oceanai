@@ -62,10 +62,10 @@ def _default_ollama_host() -> str:
 class OllamaBackend:
     """Thin, inspectable HTTP client. No SDK magic between us and the model."""
 
-    def __init__(self, host: str | None = None, model: str = "qwen2.5:7b-instruct",
+    def __init__(self, host: str | None = None, model: str | None = None,
                  embed_model: str = "nomic-embed-text", timeout: int = 240):
         self.host = (host or _default_ollama_host()).rstrip("/")
-        self.model = model
+        self.model = model or os.environ.get("FORGE_MODEL", "qwen2.5:7b-instruct")
         self.embed_model = embed_model
         self.timeout = timeout
         self._available_cache: bool | None = None
@@ -80,6 +80,18 @@ class OllamaBackend:
             return ok
         except requests.RequestException:
             return False
+
+    def problem(self) -> str | None:
+        """None when ready, else the exact command that fixes it."""
+        try:
+            tags = requests.get(f"{self.host}/api/tags", timeout=3).json()
+        except (requests.RequestException, ValueError):
+            return f"Ollama is not reachable at {self.host} - start it with: ollama serve"
+        have = {m["name"] for m in tags.get("models", [])}
+        for m in (self.model, self.embed_model):
+            if m not in have and f"{m}:latest" not in have:
+                return f"model '{m}' is not installed - run: ollama pull {m}"
+        return None
 
     def _post_with_retry(self, path: str, payload: dict, retries: int = 2) -> dict:
         last_exc: Exception | None = None
@@ -108,7 +120,8 @@ class OllamaBackend:
                  max_tokens: int = 2048) -> tuple[str, dict]:
         payload: dict = {
             "model": self.model, "prompt": prompt, "stream": False,
-            "options": {"temperature": temperature, "num_predict": max_tokens, "seed": 42},
+            "options": {"temperature": temperature, "num_predict": max_tokens, "seed": 42,
+                        "num_ctx": 8192},
         }
         if system:
             payload["system"] = system

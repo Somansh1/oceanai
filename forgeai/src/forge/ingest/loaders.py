@@ -5,6 +5,7 @@ continues, the report confesses.
 """
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -69,16 +70,31 @@ def _load_pdf(path: Path) -> LoadedDoc:
     return doc
 
 
-def _load_csv(path: Path) -> LoadedDoc:
+def read_table(path: Path):
+    """The one way a CSV/XLSX becomes a DataFrame — ingestion and csv_lookup share it."""
     import pandas as pd
-    df = pd.read_csv(path, dtype=str).fillna("")
-    return LoadedDoc(kind="csv", dataframe=df)
+    if path.suffix.lower() == ".xlsx":
+        sheets = {n: d for n, d in pd.read_excel(path, dtype=str, sheet_name=None).items() if len(d)}
+        if not sheets:
+            raise ValueError("workbook has no data rows")
+        if len(sheets) == 1:
+            return next(iter(sheets.values())).fillna("")
+        return pd.concat([d.assign(sheet=n) for n, d in sheets.items()], ignore_index=True).fillna("")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        text = path.read_text(encoding="cp1252", errors="replace")  # Excel's "CSV" export
+    header = text.partition("\n")[0]
+    sep = max(",;\t", key=header.count)  # ties go to the comma
+    return pd.read_csv(io.StringIO(text), dtype=str, sep=sep).fillna("")
+
+
+def _load_csv(path: Path) -> LoadedDoc:
+    return LoadedDoc(kind="csv", dataframe=read_table(path))
 
 
 def _load_xlsx(path: Path) -> LoadedDoc:
-    import pandas as pd
-    df = pd.read_excel(path, dtype=str).fillna("")
-    return LoadedDoc(kind="xlsx", dataframe=df)
+    return LoadedDoc(kind="xlsx", dataframe=read_table(path))
 
 
 def _load_docx(path: Path) -> LoadedDoc:

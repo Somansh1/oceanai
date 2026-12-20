@@ -12,7 +12,7 @@ import re
 from pydantic import BaseModel, Field
 
 from ..core import Chunk, DocumentMeta
-from ..llm import Harness
+from ..llm import Harness, StructuredGenError
 from ..spec import (AgentDefinition, RefusalPolicy, RequirementsDoc,
                     RetrievalConfig, ToolBinding, ToolRejection)
 from ..tools import REGISTRY
@@ -53,12 +53,13 @@ class ToolDecision(BaseModel):
 
 
 _HINT_RULES = {
+    # only words that really demand the tool: these rules OVERRIDE the selector, so a
+    # loose word ("marine spares", "exactly", "sales forecast") attaches a wrong tool
     "calculator": ["cost", "costs", "fee", "fees", "demurrage", "charge", "charges",
-                   "price", "prices", "total", "arithmetic", "exact", "exactly",
-                   "compute", "calculate", "per ton", "difference"],
-    "open_meteo": ["weather", "sea condition", "sea conditions", "wind speed",
-                   "windy", "swell", "forecast", "wave", "waves", "marine"],
-    "now": ["next vessel", "current date", "current time", "today", "as of",
+                   "arithmetic", "compute", "calculate", "per ton"],
+    "open_meteo": ["weather", "sea condition", "sea conditions", "sea state",
+                   "wind speed", "swell"],
+    "now": ["next vessel", "current date", "current time", "today",
             "upcoming", "relative date", "relative dates", "this week"],
 }
 
@@ -69,7 +70,9 @@ def _hinted_tools(brief: str, data_files: list[str] | None) -> dict[str, str]:
     Uses word boundaries so substrings like 'wind' in 'Northwind' never trigger
     the weather tool on an HR brief.
     """
-    low = brief.lower()
+    # what the brief tells us to refuse is not a reason to attach a tool
+    low = re.sub(r"\b(?:refuse|decline|never|do not|don't|must not|should not|not answer)\b[^.;\n]*",
+                 " ", brief.lower())
     hints: dict[str, str] = {}
     for name, kws in _HINT_RULES.items():
         hit = next((k for k in kws if re.search(rf"\b{re.escape(k)}\b", low)), None)
@@ -99,7 +102,10 @@ def _tool_selection(harness: Harness, req: RequirementsDoc, inventory: str,
         "\n\n## REQUIREMENTS DIGEST\n" + _digest(req) +
         "\n\n## DOCUMENT INVENTORY\n" + inventory + files_note +
         "\n\n## TOOL CATALOG\n" + catalog)
-    out = harness.ask_json(ToolOut, prompt, stage="tool_selection", temperature=0.1)
+    try:
+        out = harness.ask_json(ToolOut, prompt, stage="tool_selection", temperature=0.1)
+    except StructuredGenError:
+        out = ToolOut(selected=[], rejected=[])  # keyword rules below still apply
     d = ToolDecision(selected=out.selected, rejected=out.rejected)
     d = d.sanitize(harness)
     if data_files:
@@ -110,6 +116,12 @@ def _tool_selection(harness: Harness, req: RequirementsDoc, inventory: str,
     # ENFORCEMENT: brief-keyword hints override the selector. The override is
     # labeled in the justification — the report shows every enforced tool.
     hints = _hinted_tools(req.brief_verbatim, data_files)
+    # VETO: these two are useless without data files / a weather need in the brief
+    for name, why in (("csv_lookup", "no data files in the document folder"),
+                      ("open_meteo", "the brief never asks for weather or sea state")):
+        if name not in hints and any(t.get("name") == name for t in d.selected):
+            d.selected = [t for t in d.selected if t.get("name") != name]
+            d.rejected.append({"name": name, "reason": f"VETOED: {why}"})
     rejected_names = {r.get("name") for r in d.rejected}
     for name, basis in hints.items():
         if any(t.get("name") == name for t in d.selected):
@@ -230,13 +242,3 @@ def generate_agent(harness: Harness, req: RequirementsDoc, inventory: str,
     )
     return definition
 
-
-def tournament(harness: Harness, req: RequirementsDoc, candidates: list[PromptCandidate]
-               ) -> tuple[PromptCandidate, list[dict]]:
-    """Placeholder for the pilot-eval tournament (day 5-6). Best-name wins for now."""
-    # real tournament comes with the judge; for now first candidate wins
-    if not candidates:
-        raise ValueError("no candidates")
-    winner = candidates[0]
-    log = [{"candidate": c.name, "note": "tournament pending judge"} for c in candidates]
-    return winner, log

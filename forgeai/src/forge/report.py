@@ -31,6 +31,22 @@ def build_report(run_dir: Path) -> str:
              f"iteration {defn['iteration']}.")
     L.append("")
 
+    if (run_dir / "quarantine.json").exists():
+        bad = json.loads((run_dir / "quarantine.json").read_text(encoding="utf-8"))
+        L.append(f"## Files the factory could not read ({len(bad)})")
+        L.append("")
+        L.append("The agent knows nothing about these documents.")
+        L.append("")
+        L.append(_table(["file", "reason"], [[Path(q["source_path"]).name, q["error"][:140]] for q in bad]))
+        L.append("")
+
+    refused_gaps = req.get("groundability", {}).get("rewritten_to_refusal", [])
+    if refused_gaps:
+        L.append(f"## Asked for, but not in the documents ({len(refused_gaps)})")
+        L.append("")
+        L.extend(f"- {t['topic']}: the agent will refuse this" for t in refused_gaps)
+        L.append("")
+
     L.append("## Requirements (as compiled by the factory)")
     L.append("")
     g = req.get("groundability", {})

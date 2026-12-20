@@ -132,6 +132,9 @@ def run_tool_loop(harness: Harness, definition: AgentDefinition,
                 transcript += f"\n[{tool.name}] {result[:800]}"
             except json.JSONDecodeError:
                 calls.append({"tool": "?", "ok": False, "error": "bad json"})
+            except Exception as exc:  # malformed args must not end an unattended run
+                calls.append({"tool": tool_name, "ok": False, "error": str(exc)[:200]})
+                transcript += f"\n[{tool_name}] error: {str(exc)[:200]}"
         else:
             fm = re.search(r"FINAL_SNIPPET:\s*(.*)", out, re.S)
             if fm:
@@ -259,7 +262,7 @@ class ForgeAgent:
                     retrieved=retrieved_ids, raw=exc.raw, tool_calls=tool_calls,
                     confidence=_num_or_none(salvaged.get("confidence")),
                     parse_failed=True)
-            except (json.JSONDecodeError, ValueError):
+            except (ValueError, TypeError, AttributeError):
                 resp = AgentResponse(answer="(unparseable)", refused=False, citations=[],
                                      retrieved=retrieved_ids, raw=exc.raw, tool_calls=tool_calls,
                                      parse_failed=True)
