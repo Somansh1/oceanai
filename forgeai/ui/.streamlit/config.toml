@@ -31,3 +31,8 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+
+# The app reads any folder typed into it, so only this computer may connect.
+[server]
+address = "localhost"
+showEmailPrompt = false
