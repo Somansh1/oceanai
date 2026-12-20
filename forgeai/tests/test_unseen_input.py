@@ -172,8 +172,10 @@ def test_computed_topic_needs_calculator_and_document_evidence(tmp_path):
                           kind=ChunkKind.PARAGRAPH,
                           provenance=Provenance(doc_id="d01", source_path="x\\terms.md", loader="md"))])
     h = Doubter(OllamaBackend(host="http://127.0.0.1:9"))
-    assert _probe_topic(h, idx, "Order freight cost including handling", can_compute=True).status == "supported"
-    assert _probe_topic(h, idx, "Order freight cost including handling").status == "unsupported"
+    assert _probe_topic(h, idx, "Order freight cost with handling surcharge", can_compute=True).status == "supported"
+    assert _probe_topic(h, idx, "Order freight cost with handling surcharge").status == "unsupported"
+    assert _probe_topic(h, idx, "Freight order information").status == "supported"
+    assert _probe_topic(h, idx, "Salary information").status == "unsupported"
     assert _probe_topic(h, idx, "Salary cost", can_compute=True).status == "unsupported"
     assert idx.get_chunk("d01#c000").shown().startswith("(from terms.md)\n")
     idx.close()

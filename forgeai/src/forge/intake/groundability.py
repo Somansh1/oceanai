@@ -80,9 +80,14 @@ def _tool_backed(topic: str, attached: list[str]) -> str | None:
     return None
 
 
+# words a topic label adds that no document would ever contain as evidence
+_FILLER = {"information", "details", "including", "related", "regarding", "general",
+           "specific", "questions", "data", "csv", "pdf", "docx", "xlsx"}
+
+
 def _topic_terms(topic: str) -> list[str]:
     from ..retrieve.bm25 import tokenize
-    return [t for t in tokenize(topic) if len(t) > 2]
+    return [t for t in tokenize(topic) if len(t) > 2 and t not in _FILLER]
 
 
 def _corroborate(topic: str, hits: list[tuple[str, float]], index: HybridIndex
