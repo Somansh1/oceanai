@@ -179,3 +179,16 @@ def test_computed_topic_needs_calculator_and_document_evidence(tmp_path):
     assert _probe_topic(h, idx, "Salary cost", can_compute=True).status == "unsupported"
     assert idx.get_chunk("d01#c000").shown().startswith("(from terms.md)\n")
     idx.close()
+
+
+def test_refusal_text_is_written_by_code(tmp_path):
+    from forge.runner import ForgeAgent
+
+    class Joker(Harness):
+        def ask_json(self, schema, prompt, **kw):
+            return schema(answer="Refused. Anyway, here is the joke...", refused=True, citations=["d01#c000"])
+    idx = HybridIndex(tmp_path / "r.sqlite")
+    resp = ForgeAgent(Joker(), idx, AgentDefinition(name="a", system_prompt="", requirements_digest="")).answer("joke?")
+    assert resp.refused and "joke" not in resp.answer and resp.citations == []
+    assert "don't have grounded information about that" in resp.answer
+    idx.close()

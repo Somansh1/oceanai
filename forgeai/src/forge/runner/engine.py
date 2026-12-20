@@ -188,7 +188,7 @@ class ContractAnswer(BaseModel):
     @classmethod
     def _bare_ids(cls, v: list[str]) -> list[str]:
         """Context labels chunks "[d01#c002]", so models copy the brackets. Keep the id."""
-        return list(dict.fromkeys(i for c in v for i in (re.findall(r"d\d+#c\d+", c) or [c])))
+        return list(dict.fromkeys(i for c in v for i in (re.findall(r"d\d+#c\d+", c) or [c]) if i.strip()))
 
 
 class ForgeAgent:
@@ -256,6 +256,11 @@ class ForgeAgent:
             data = self.harness.ask_json(ContractAnswer, user_msg,
                                          system=self.definition.system_prompt,
                                          stage="agent_answer", temperature=0.1)
+            if data.refused:
+                # code writes refusals: a model once set refused=true and did the task anyway
+                template = self.definition.refusal_policy.refusal_template
+                data = ContractAnswer(answer=template.replace("{topic}", "that"), refused=True,
+                                      confidence=data.confidence)
             resp = AgentResponse(
                 answer=data.answer, refused=data.refused, citations=data.citations,
                 retrieved=retrieved_ids, raw="", tool_calls=tool_calls,
