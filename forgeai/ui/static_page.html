@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForgeAI</title>
+<meta name="description" content="ForgeAI turns a brief and a folder of documents into a tested agent. This page replays three recorded builds.">
+<style>
+{{CSS}}
+
+/* The parts Streamlit draws in the local app */
+:root { color-scheme: light; scrollbar-gutter: stable; }
+.lead { margin: 0 0 20px; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: #f5f7fa; color: #14202b; font-size: 16px; line-height: 1.5;
+  font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+}
+h1 { font-size: 34px; line-height: 1.15; font-weight: 600; margin: 0 0 16px; }
+h2 { font-size: 20px; line-height: 1.3; font-weight: 600; margin: 28px 0 12px; }
+[hidden] { display: none !important; }
+header {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; padding: 8px 24px;
+  background: rgb(245 247 250 / .86); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--line);
+}
+header svg { display: block; }
+nav { display: flex; gap: 4px; overflow-x: auto; padding: 3px; margin: -3px; }
+nav a { display: grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 22px; color: inherit; text-decoration: none; font-size: 15px; white-space: nowrap; }
+nav a:hover { background: #e9eef3; }
+nav a[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+a:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 24px 80px; }
+.note { margin: 0 0 32px; padding: 12px 16px; border-radius: 12px; background: var(--accent-soft); color: #14202b; font-size: 15px; }
+.note a { color: var(--accent); }
+label { display: block; font-size: 14px; margin: 0 0 6px; }
+select {
+  width: 100%; min-height: 44px; padding: 0 12px; margin: 0 0 20px; border: 1px solid #d5dde5; border-radius: 12px;
+  background: var(--surface); color: inherit; font: inherit;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+.btn, .idea {
+  min-height: 44px; padding: 9px 20px; border: 1px solid #d5dde5; border-radius: 22px; background: var(--surface);
+  color: inherit; text-align: left; text-decoration: none; display: inline-block;
+  transition: transform .35s cubic-bezier(.2, .9, .3, 1.15), background .2s ease;
+}
+.btn:hover, .idea:hover { background: #eef3f8; }
+.btn:active, .idea:active { transform: scale(.97); transition-duration: .08s; }
+#replay { scroll-margin-top: 80px; }
+.btn.hero {
+  color: #fff; font-weight: 600; border-color: transparent;
+  background: linear-gradient(180deg, rgb(255 255 255 / .14), rgb(255 255 255 / 0) 60%), #1469ad;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 -1px 0 rgb(0 0 0 / .12), 0 1px 2px rgb(0 0 0 / .14), 0 6px 16px -4px rgb(27 117 188 / .5);
+}
+.btn.hero:hover { filter: brightness(1.06); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; }
+.seg { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.seg button { min-height: 44px; padding: 0 16px; border: 1px solid #d5dde5; border-radius: 22px; background: var(--surface); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.seg.line { gap: 0 24px; border-bottom: 1px solid var(--line); margin: 28px 0 20px; }
+.seg.line button { border: 0; border-radius: 0; background: none; padding: 0 2px; box-shadow: none; }
+.seg.line button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.brief { white-space: pre-wrap; margin: 0 0 16px; }
+.steps li { transition: opacity .3s ease; }
+.msg { padding: 16px 20px; border-radius: 20px; margin: 0 0 12px; }
+.msg.user { background: #e9eef3; }
+.msg p { margin: 0; overflow-wrap: anywhere; }
+.msg details { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 15px; }
+.msg summary { min-height: 44px; padding: 10px 16px; cursor: pointer; border-radius: 12px; }
+pre { margin: 0; padding: 4px 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 "Cascadia Mono", Consolas, ui-monospace, monospace; }
+.ideas { display: grid; gap: 8px; justify-items: start; }
+.report { overflow-x: auto; margin-top: 20px; }
+.report table { border-collapse: collapse; font-size: 14px; }
+.report th, .report td { text-align: left; vertical-align: top; padding: 8px 16px 8px 0; border-bottom: 1px solid var(--line); }
+.report h1 { font-size: 24px; }
+@media (max-width: 640px) { header, main { padding-inline: 16px; } h1 { font-size: 28px; } nav a { padding: 0 11px; } }
+@media (prefers-reduced-motion: reduce) { .btn, .idea, .steps li { transition: none; } .btn:active, .idea:active { transform: none; } }
+</style>
+</head>
+<body class="stApp">
+<header>{{LOGO}}<nav aria-label="Pages">
+  <a href="#build">Build</a><a href="#chat">Chat</a><a href="#results">Results</a><a href="#how">How it works</a>
+</nav></header>
+<main>
+  <p class="note">This page replays recorded builds and has no model behind it. To build your own agent, <a href="https://github.com/Somansh1/oceanai">run ForgeAI locally</a>.</p>
+
+  <section id="build" hidden>
+    <h1>Build an agent</h1>
+    <p class="lead">Give ForgeAI a brief and a folder of documents. It writes the agent, tests it against those documents, and reports what still fails.</p>
+    <div class="seg" id="presets"></div>
+    <div class="card"><h2 style="margin-top:0">Brief</h2><p class="brief" id="brief"></p><div id="files"></div></div>
+    <div class="row"><button class="btn hero" id="replay">Replay this build</button><span class="small muted" id="cost"></span></div>
+    <div id="progress" aria-live="polite"></div>
+    <div class="row" id="after" hidden><a class="btn" href="#results">See results</a><a class="btn" href="#chat">See its answers</a></div>
+  </section>
+
+  <section id="chat" hidden>
+    <h1>Chat</h1>
+    <label for="chat-agent">Agent</label><select id="chat-agent" class="agent"></select>
+    <p class="small muted" id="about"></p>
+    <div id="log" aria-live="polite"></div>
+    <div class="row"><button class="btn" id="clear" hidden>Clear conversation</button></div>
+    <h2>Ask one of its test questions</h2>
+    <p class="small muted">You get the answer the agent gave in its final test.</p>
+    <div class="ideas" id="ideas"></div>
+  </section>
+
+  <section id="results" hidden>
+    <h1>Results</h1>
+    <label for="result-agent">Agent</label><select id="result-agent" class="agent"></select>
+    <div id="score"></div>
+    <div class="seg line" id="views"></div>
+    <div id="view"></div>
+  </section>
+
+  <section id="how" hidden>{{HOW}}</section>
+</main>
+<script>
+const DEMOS = {{DATA}};
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const smooth = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+let current = 0, view = 'Tests', timers = [];
+
+function choices(box, names, chosen, pick) {
+  box.replaceChildren(...names.map(name => {
+    const b = el('button', '', name);
+    b.setAttribute('aria-pressed', name === chosen);
+    b.onclick = () => { pick(name); [...box.children].find(x => x.textContent === name)?.focus(); };
+    return b;
+  }));
+}
+
+function select(i) {
+  current = i;
+  timers.forEach(clearTimeout);
+  const d = DEMOS[i];
+  document.querySelectorAll('.agent').forEach(s => { s.value = i; });
+  choices($('presets'), DEMOS.map(x => x.label), d.label, name => select(DEMOS.findIndex(x => x.label === name)));
+  $('brief').textContent = d.brief;
+  $('files').replaceChildren(...d.files.map(f => el('span', 'tag', f)));
+  $('cost').textContent = 'Recorded run: ' + d.cost + '.';
+  $('progress').replaceChildren();
+  $('after').hidden = true;
+  $('about').textContent = `Documents: ${d.files.join(', ')}. Tools: ${d.tools.join(', ') || 'none, it answers from the documents alone'}.`;
+  $('log').replaceChildren();
+  $('clear').hidden = true;
+  $('ideas').replaceChildren(...d.chat.map(c => { const b = el('button', 'idea', c.q); b.onclick = () => ask(c); return b; }));
+  $('score').innerHTML = d.score;
+  showView(view);
+}
+
+function replay() {
+  timers.forEach(clearTimeout);
+  $('after').hidden = true;
+  $('progress').innerHTML = DEMOS[current].steps;
+  const steps = [...$('progress').querySelectorAll('li')];
+  const draw = at => steps.forEach((li, n) => {
+    li.className = n < at ? 'done' : n === at ? 'now' : 'wait';
+    li.querySelector('.dot').textContent = n < at ? '✓' : n + 1;
+    li.querySelector('div > div').hidden = n >= at;
+  });
+  draw(0);
+  $('replay').scrollIntoView({ block: 'start', behavior: smooth() });
+  timers = steps.map((_, n) => setTimeout(() => { draw(n + 1); $('after').hidden = n + 1 < steps.length; }, 1200 * (n + 1)));
+}
+
+function ask(c) {
+  const d = DEMOS[current], q = el('div', 'msg user'), a = el('div', 'msg');
+  q.append(el('p', '', c.q));
+  if (c.refused) a.append(el('span', 'tag bad', 'Refused'));
+  if (!c.passed) a.append(el('span', 'tag bad', 'Failed its test'));
+  a.append(el('p', '', c.a || '(no answer)'));
+  const more = (title, text) => { const box = el('details'); box.append(el('summary', '', title), el('pre', '', text)); a.append(box); };
+  c.cites.forEach(id => more(`${d.names[id.split('#')[0]] || 'Source'} · ${id}`, d.chunks[id] || "This passage isn't in the index."));
+  c.tools.forEach(t => more(`Used ${t.tool}`, JSON.stringify(t.args || {}, null, 2) + '\n\n' + String(t.result || '').slice(0, 1500)));
+  $('log').append(q, a);
+  $('clear').hidden = false;
+  q.scrollIntoView({ block: 'center', behavior: smooth() });
+}
+
+function showView(name) {
+  view = name;
+  const d = DEMOS[current], box = $('view');
+  choices($('views'), ['Tests', 'Improvements', 'Topics and tools', 'Full report'], name, showView);
+  if (name === 'Improvements') box.innerHTML = d.improvements;
+  else if (name === 'Topics and tools') box.innerHTML = d.scope;
+  else if (name === 'Full report') {
+    const save = el('a', 'btn', 'Download report');
+    save.href = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(d.report_md);
+    save.download = 'report.md';
+    const body = el('div', 'report');
+    body.innerHTML = d.report;
+    box.replaceChildren(save, body);
+  } else {
+    box.innerHTML = `<div class="seg"></div><div class="problems">${d.problems}</div>${d.tests}`;
+    const rows = [...box.querySelectorAll('.rows > details')], failed = r => !!r.querySelector('summary .tag.bad');
+    const bad = rows.filter(failed).length;
+    const groups = { [`Failed (${bad})`]: failed, [`Passed (${rows.length - bad})`]: r => !failed(r), [`All (${rows.length})`]: () => true };
+    const show = label => {
+      choices(box.querySelector('.seg'), Object.keys(groups), label, show);
+      rows.forEach(r => { r.hidden = !groups[label](r); });
+      box.querySelector('.problems').hidden = !label.startsWith('Failed');
+    };
+    show(Object.keys(groups)[0]);
+  }
+}
+
+function route() {
+  const pages = ['build', 'chat', 'results', 'how'], page = pages.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'build';
+  pages.forEach(p => { $(p).hidden = p !== page; });
+  document.querySelectorAll('nav a').forEach(a => a.hash === '#' + page ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  scrollTo(0, 0);
+}
+
+document.querySelectorAll('.agent').forEach(s => {
+  DEMOS.forEach((d, i) => s.add(new Option(d.agent, i)));
+  s.onchange = () => select(+s.value);
+});
+$('replay').onclick = replay;
+$('clear').onclick = () => { $('log').replaceChildren(); $('clear').hidden = true; };
+addEventListener('hashchange', route);
+select(0);
+route();
+</script>
+</body>
+</html>

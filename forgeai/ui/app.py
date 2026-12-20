@@ -177,7 +177,7 @@ def progress_html(job) -> str:
         tools = [t["name"] for t in (read_json(d / "definition.json") or {}).get("tools", [])]
         bad = len(read_json(d / "quarantine.json") or [])
         details["definition.json"] = (
-            f"Read {len(read_json(d / 'docmeta.json') or [])} files"
+            f"Read {(files := len(read_json(d / 'docmeta.json') or []))} file{'s' * (files != 1)}"
             + (f", couldn't read {bad}" if bad else "")
             + f". Tools: {escape(', '.join(tools)) or 'none needed'}.<br>"
             + tags(req.get("must_answer_topics", []), "ok")

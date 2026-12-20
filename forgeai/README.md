@@ -43,7 +43,7 @@ All artifacts, prompt tournament logs, iteration trajectories, and failure postm
 - **Human Verification Checkpoint:** `--interactive` flag in `forge build` and `forge run` (plus the topic review option on the UI's Build page) presents the generated requirements document for human review and edit before agent generation proceeds.
 - **Factory vs. Human Baseline:** A hand-written baseline was authored and evaluated against the identical eval set in `demos/hr/baseline_human/`. The factory achieved 70% (`14/20`, 0 unstable rephrase pairs) vs. human 65% (`13/20`, 4 unstable rephrase pairs; +5 percentage point advantage).
 - **Regression and Drift Detection:** `forge regression <run_dir> --docs <new_docs>` compares old eval cases against a refreshed document corpus to detect regressions and eval drift.
-- **Web UI:** Streamlit app (`ui/app.py`) with four pages. Build runs the factory in the background with live stages, Chat shows the cited passage and tool calls behind each answer, Results explains every test, and How it works shows what the model and the code each do.
+- **Web UI:** Streamlit app (`ui/app.py`) with four pages. Build runs the factory in the background with live stages, Chat shows the cited passage and tool calls behind each answer, Results explains every test, and How it works shows what the model and the code each do. The hosted page replays the three recorded demo runs without a model; `python ui/build_static.py OUT.html` generates it.
 
 ---
 
