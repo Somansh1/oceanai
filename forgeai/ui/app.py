@@ -39,6 +39,15 @@ FAILURES = {
     "hallucination": "Not supported by the source", "wrong_refusal": "Refused a valid question",
     "judge_unstable": "Judge disagreed with itself", "unexplained": "Unexplained",
 }
+ACTIVITY = {
+    "ingesting": "Reading documents", "embedding chunks": "Indexing documents",
+    "interviewing the brief": "Looking for gaps in the brief",
+    "synthesizing requirements": "Listing topics to answer and refuse",
+    "selecting tools": "Choosing tools", "probing groundability": "Checking topics against the documents",
+    "generating prompt candidates": "Drafting prompts",
+    "compiling eval set from documents": "Writing questions, traps and reworded pairs",
+    "optimizing": "Testing the prompts",
+}
 
 
 # ------------------------------------------------------------------ reading runs
@@ -103,8 +112,9 @@ def job_slot() -> dict:
     return {"job": None}
 
 
-def start_job(run_dir: Path, commands: list[list[str]], docs: str, draft: bool = False) -> None:
-    job = SimpleNamespace(dir=run_dir, docs=docs, draft=draft, start=time.time(), end=None,
+def start_job(run_dir: Path, commands: list[list[str]], docs: str,
+              tuning: list[str], draft: bool = False) -> None:
+    job = SimpleNamespace(dir=run_dir, docs=docs, tuning=tuning, draft=draft, start=time.time(), end=None,
                           code=None, proc=None, stopped=False, log=run_dir / "ui_build.log")
 
     def work() -> None:
@@ -117,7 +127,8 @@ def start_job(run_dir: Path, commands: list[list[str]], docs: str, draft: bool =
                     job.proc = subprocess.Popen(
                         [sys.executable, "-m", "forge.cli", *args], cwd=ROOT, stdout=log,
                         stderr=subprocess.STDOUT,
-                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+                             "FORCE_COLOR": "1"})  # makes rich print its progress lines
                     code = job.proc.wait()
                     if code:
                         break
@@ -126,6 +137,18 @@ def start_job(run_dir: Path, commands: list[list[str]], docs: str, draft: bool =
 
     job_slot()["job"] = job
     threading.Thread(target=work, daemon=True).start()
+
+
+def job_log(job) -> str:
+    raw = job.log.read_text(encoding="utf-8", errors="replace") if job.log.exists() else ""
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw)
+
+
+def activity(job) -> str:
+    """The factory's latest spinner line, in plain words."""
+    seen = re.findall(r"[\u2800-\u28ff] ([^\u2800-\u28ff\r\n]+)", job_log(job)[-2000:])
+    line = seen[-1].strip() if seen else ""
+    return ACTIVITY.get(line.rstrip("…"), line.capitalize())
 
 
 def stop_job(job) -> None:
@@ -168,6 +191,8 @@ def progress_html(job) -> str:
             state, mark = "done", "✓"
         elif reached:
             state, mark = ("now", str(n)) if job.end is None else ("failed", "!")
+            if state == "now":
+                details[name] = escape(activity(job))
             reached = False
         else:
             state, mark = "wait", str(n)
@@ -232,7 +257,10 @@ def page_build() -> None:
             "ForgeAI writes it, tests it against those documents, and reports what still fails.</p>")
     job = job_slot()["job"]
     if job:
-        live_progress() if job.end is None else finished_build(job)
+        if job.end is None:
+            live_progress()
+        else:
+            finished_build(job)
         return
 
     ready = model_ready()
@@ -260,7 +288,8 @@ def page_build() -> None:
         (out / "brief.md").write_text(brief, encoding="utf-8")
         review = st.session_state["review"]
         command = ["build" if review else "run", *build_args(out, docs), "--auto"]
-        start_job(out, [command + ([] if review else tuning_args())], docs, draft=review)
+        tuning = tuning_args()
+        start_job(out, [command + ([] if review else tuning)], docs, tuning, draft=review)
         st.rerun()
 
 
@@ -276,7 +305,7 @@ def finished_build(job) -> None:
     else:
         st.subheader("Build stopped" if job.stopped else "The build didn't finish")
         if not job.stopped:
-            log = job.log.read_text(encoding="utf-8", errors="replace") if job.log.exists() else ""
+            log = re.sub(r"[\u2800-\u28ff] [^\u2800-\u28ff\r\n]+[\r\n]*", "", job_log(job))
             st.code(log.strip()[-1500:] or "The factory printed no message.", language=None)
     with st.container(horizontal=True, vertical_alignment="center"):
         if ok:
@@ -318,8 +347,8 @@ def review_form(job) -> None:
         start_job(job.dir, [
             ["build", *build_args(job.dir, job.docs), "--requirements", str(path)],
             ["evaluate", out, "--compile-only"],
-            ["optimize", out, *tuning_args()],
-            ["report", out]], job.docs)
+            ["optimize", out, *job.tuning],
+            ["report", out]], job.docs, job.tuning)
         st.rerun()
 
 

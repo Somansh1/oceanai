@@ -417,12 +417,15 @@ def optimize(
     cases = [EvalCase.model_validate_json(line) for line in
              (run_dir / "evalset.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
 
+    progress = console.status("[bold cyan]optimizing…")
+
     def evaluator(defn: AgentDefinition, case_subset: list | None = None
                   ) -> tuple[list[CaseResult], "IterationScorecard"]:
         agent = ForgeAgent(harness, index, defn, run_dir=run_dir)
         active = case_subset if case_subset is not None else cases
         results = []
-        for case in active:
+        for n, case in enumerate(active, 1):
+            progress.update(f"[bold cyan]testing {n} of {len(active)}…")
             resp = agent.answer(case.question)
             results.append(judge_case(harness, index, case, resp))
         return results, build_scorecard(results, active, iteration=defn.iteration)
@@ -441,7 +444,7 @@ def optimize(
                 refusal_policy=definition.refusal_policy)
             for i, c in enumerate(cand_list, 1)]
 
-    with console.status("[bold cyan]optimizing…"):
+    with progress:
         result = run_optimize(
             evaluator, definition, cases, candidates=candidates,
             max_iterations=max_iterations, min_gain=min_gain,

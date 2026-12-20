@@ -40,10 +40,10 @@ All artifacts, prompt tournament logs, iteration trajectories, and failure postm
 
 - **Prompt Tournament:** `src/forge/critic/optimizer.py` generates 3 candidate prompts and conducts an adversarial tournament on a pilot set (3 answerable, 2 traps) before selecting the production candidate.
 - **Budget Enforcement:** Token counts and model latencies are tracked per stage in `demos/*/run/ledger.json` and summarized in `report.md`, with `--max-tokens` / `--max-latency-s` caps and early stopping or rollback when patches fail to improve scores.
-- **Human Verification Checkpoint:** `--interactive` flag in `forge build` and `forge run` (plus the Studio form when unattended mode is unchecked) presents the generated requirements document for human review and edit before agent generation proceeds.
+- **Human Verification Checkpoint:** `--interactive` flag in `forge build` and `forge run` (plus the topic review option on the UI's Build page) presents the generated requirements document for human review and edit before agent generation proceeds.
 - **Factory vs. Human Baseline:** A hand-written baseline was authored and evaluated against the identical eval set in `demos/hr/baseline_human/`. The factory achieved 70% (`14/20`, 0 unstable rephrase pairs) vs. human 65% (`13/20`, 4 unstable rephrase pairs; +5 percentage point advantage).
 - **Regression and Drift Detection:** `forge regression <run_dir> --docs <new_docs>` compares old eval cases against a refreshed document corpus to detect regressions and eval drift.
-- **Web Studio and Runner Dashboard:** Streamlit control panel (`ui/app.py`) featuring an end-to-end `forge run` Studio workflow, prompt runner with chunk provenance inspection, and comparative benchmark suite.
+- **Web UI:** Streamlit app (`ui/app.py`) with four pages. Build runs the factory in the background with live stages, Chat shows the cited passage and tool calls behind each answer, Results explains every test, and How it works shows what the model and the code each do.
 
 ---
 
